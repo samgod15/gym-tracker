@@ -13,7 +13,9 @@ import * as PP from './planparse.js';
 import * as coach from './coach.js';
 const { todayISO } = calc;
 
-export const APP_VERSION = '1.7.1';
+export const APP_VERSION = '1.7.2';
+/** Bump when the plan reader gets better, so routines read by an older one offer a re-read. */
+const PARSER_V = 2;
 
 // ---------------------------------------------------------------- state
 const S = {
@@ -312,6 +314,9 @@ async function viewTrain() {
         h('button', { class: 'icon-btn', 'aria-label': 'Hide this tip', onclick: async () => { await db.setMeta('installDismissed', true); render(); } }, '✕'))) : null,
     hero,
     S.settings.coachOnTrain === false ? null : coachTeaser(),
+    S.plan && S.routines.some((r) => r.fromPlan && (r.parser || 1) < PARSER_V) ? h('div', { class: 'banner' },
+      h('div', null, h('strong', null, 'The plan reader got smarter. '), `Re-read “${S.plan.name}” to fix days, names and supersets in the routines made from it. Routines you built yourself aren’t touched.`),
+      h('button', { class: 'btn small primary', onclick: () => readPlanIntoRoutines() }, 'Re-read plan')) : null,
     planCard(),
     h('div', { class: 'section-head' }, h('h2', null, 'Routines'),
       h('button', { class: 'btn small ghost', onclick: () => go('#/routine/new') }, '+ New')),
@@ -1202,7 +1207,7 @@ async function saveRoutinesFromPlan(days, mode, planRec) {
       const isCardio = (it.match?.loadType || PP.guessLoadType(it.name).loadType) === 'cardio';
       items.push({ exerciseId: id, sets: isCardio ? 1 : it.sets, reps: it.reps || '', group: it.group || null, note: it.note || '' });
     }
-    await db.put('routines', { id: db.uid('rt-'), name: d.name.trim() || 'Workout', order: order++, items, fromPlan: planRec.hash });
+    await db.put('routines', { id: db.uid('rt-'), name: d.name.trim() || 'Workout', order: order++, items, fromPlan: planRec.hash, parser: PARSER_V });
   }
   for (const r of toRemove) await db.remove('routines', r.id);
   await loadAll();
@@ -1991,7 +1996,14 @@ function registerSW() {
   if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
   navigator.serviceWorker.register('./sw.js').then((reg) => {
     if (!reg) return;
+    // Apply right away when nothing is in progress; otherwise show the bar and apply when the app is next put away.
+    const busy = () => activeWorkout() || document.querySelector('.sheet') || location.hash.startsWith('#/welcome') || location.hash.startsWith('#/routine/');
+    const apply = async (worker) => { if (updateRequested) return; await flushCurrent(); updateRequested = true; worker.postMessage('skipWaiting'); };
     const promptUpdate = (worker) => {
+      if (!busy()) { apply(worker); return; }
+      document.addEventListener('visibilitychange', function onHide() {
+        if (document.visibilityState === 'hidden' && !activeWorkout()) { document.removeEventListener('visibilitychange', onHide); apply(worker); }
+      });
       if (document.querySelector('.update-bar')) return;
       const bar = h('div', { class: 'update-bar' }, 'Update ready', h('button', { class: 'btn small', onclick: async () => { await flushCurrent(); updateRequested = true; worker.postMessage('skipWaiting'); } }, 'Reload'));
       document.body.appendChild(bar);
@@ -2001,8 +2013,10 @@ function registerSW() {
       const nw = reg.installing;
       nw?.addEventListener('statechange', () => { if (nw.state === 'installed' && navigator.serviceWorker.controller) promptUpdate(nw); });
     });
+    // iPhone home-screen apps rarely relaunch, so check for a new version whenever the app comes back to the front.
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
   }).catch((e) => console.warn('SW', e));
-  // Only reload when the user tapped "Reload" — never on first install or mid-workout.
+  // Reload only for an update we applied (never on first install, never mid-workout).
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (updateRequested) { updateRequested = false; location.reload(); } });
 }
 

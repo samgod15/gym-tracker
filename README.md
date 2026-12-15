@@ -77,7 +77,7 @@ Estimated 1-rep max uses the Epley formula on working sets of 15 reps or fewer. 
 
 ## Updating the app later
 
-Upload the changed files to the same GitHub repo. If you change anything besides `firebase-config.js`, also bump `CACHE` at the top of `sw.js` (for example `gym-tracker-v1.0.1`). The app then shows **Update ready → Reload**, and it never reloads by itself in the middle of a workout.
+Upload the changed files to the same GitHub repo. If you change anything besides `firebase-config.js`, also bump `CACHE` at the top of `sw.js` (for example `gym-tracker-v1.0.1`). The app checks for updates each time it's opened or brought back to the front, and installs them on its own when no workout is running and nothing is open. During a workout it shows **Update ready → Reload** and waits. If the plan reader improves (`PARSER_V` in `app.js`), routines read by the older version show a **Re-read plan** banner on the Train tab.
 
 ## Files
 

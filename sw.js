@@ -1,6 +1,6 @@
 // Offline shell. Serves the app from cache instantly, refreshes files in the background
 // (so edits you upload to GitHub show up on the next launch). Firebase calls go straight to the network.
-const CACHE = 'gym-tracker-v1.7.1';
+const CACHE = 'gym-tracker-v1.7.2';
 const FONT_CACHE = 'gym-tracker-fonts';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
@@ -10,7 +10,7 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (e) => {
-  // No skipWaiting here: an update waits until you tap "Reload" so it never interrupts a workout.
+  // No skipWaiting here: the app applies the update itself when no workout is running, or when you tap "Reload".
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
 });
 
