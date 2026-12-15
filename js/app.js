@@ -6,14 +6,14 @@ import { seedIfNeeded, seedNewUser, TEMPLATES } from './seed.js';
 import * as B from './body.js';
 import * as fx from './fx.js';
 import { lineChart } from './charts.js';
-import { h, fill, toast, sheet, confirmSheet, fmtDate, fmtDuration, debounce, relTime } from './ui.js';
+import { h, fill, toast, sheet, confirmSheet, fmtDate, fmtDuration, debounce, relTime, haptic } from './ui.js';
 import * as install from './install.js';
 import * as plan from './plan.js';
 import * as PP from './planparse.js';
 import * as coach from './coach.js';
 const { todayISO } = calc;
 
-export const APP_VERSION = '1.7.2';
+export const APP_VERSION = '1.7.3';
 /** Bump when the plan reader gets better, so routines read by an older one offer a re-read. */
 const PARSER_V = 2;
 
@@ -456,7 +456,7 @@ function entryCard(entry, ei) {
   let workNo = 0;
   const rows = entry.sets.map((s, si) => {
     if (s.type === 'work') workNo++;
-    const prev = lastWork[si] || null;
+    const prev = s.type === 'work' ? lastWork[workNo - 1] || null : null;
     const row = setRow(ex, entry, ei, s, si, s.type === 'work' ? String(workNo) : s.type === 'warmup' ? 'W' : 'D', prev);
     return swipeToDelete(row, () => { try { localStorage.setItem('gt-swiped', '1'); } catch {} removeSet(entry, entry.sets.indexOf(s)); });
   });
@@ -473,6 +473,7 @@ function entryCard(entry, ei) {
     h('div', { class: `set-grid head ${isCardio ? 'cardio' : ''}` },
       h('span', null, 'Set'), h('span', null, unitHead), h('span', null, isCardio ? 'Avg HR' : 'Reps'), isCardio ? null : h('span', null, 'RIR'), h('span', null, h('span', { class: 'sr' }, 'Done'))),
     rows,
+    entryDoneLine(ex, entry, last),
     h('div', { class: 'entry-actions' },
       h('button', { class: 'chip-btn', onclick: () => { const src = entry.sets.filter((x) => x.type === 'work').pop(); entry.sets.push(newSet(src, ex)); saveNow(); rerender(); } }, '+ Set'),
       isCardio ? null : h('button', { class: 'chip-btn', onclick: () => { const firstWork = entry.sets.findIndex((x) => x.type !== 'warmup'); entry.sets.splice(firstWork < 0 ? entry.sets.length : firstWork, 0, newSet(null, ex, 'warmup')); saveNow(); rerender(); } }, '+ Warm-up'),
@@ -633,7 +634,49 @@ function setRow(ex, entry, ei, s, si, badge, prev) {
   return h('div', { class: `set-grid ${s.done ? 'done' : ''} ${s.type} ${isCardio ? 'cardio' : ''}${fresh}${freshPr}`, 'data-set': s.id },
     h('button', { class: `badge ${s.type}`, 'aria-label': `Set ${badge}, options`, onclick: () => setMenu(ex, entry, s, si) }, badge),
     loadCell, repsCell, rirCell, done,
-    s.pr?.length ? h('span', { class: 'pr-tag', title: `PR: ${s.pr.join(', ')}` }, 'PR') : null);
+    setNote(ex, s, prev));
+}
+
+/** What a finished set means, shown on the set itself so it doesn't vanish: PR, or how it compares with the same set last time. */
+function setNote(ex, s, prev) {
+  if (!s.done || s.type !== 'work') return null;
+  const chip = (kind, text) => h('div', { class: `set-note ${kind}` }, text);
+  const L = calc.setLoad(ex, s);
+  const u = L.unit === 'lb' ? (ex.loadType === 'dumbbell' ? 'lb ea' : 'lb') : L.unit || '';
+  if (s.pr?.length) {
+    const est = calc.e1rm(L.value, s.reps);
+    const what = s.pr.includes('e1RM') && est ? `est. 1RM ${calc.fmtNum(est)} lb` : `most ${s.pr.join(' + ')}`;
+    return chip('pr', `🏆 PR · ${what}`);
+  }
+  if (!prev) return null;
+  if (ex.loadType === 'cardio') {
+    const d = (s.minutes ?? 0) - (prev.minutes ?? 0);
+    return d > 0 ? chip('up', `+${calc.fmtNum(d)} min vs last time`) : d < 0 ? chip('down', `${calc.fmtNum(d)} min vs last time`) : chip('same', 'Same as last time');
+  }
+  const P = calc.setLoad(ex, prev);
+  const dw = L.value !== null && P.value !== null ? Math.round((L.value - P.value) * 10) / 10 : 0;
+  const dr = (s.reps ?? 0) - (prev.reps ?? 0);
+  if (!dw && !dr) return chip('same', '= Matched last time');
+  const parts = [];
+  if (dw) parts.push(`${dw > 0 ? '+' : '−'}${calc.fmtNum(Math.abs(dw))} ${u}`);
+  if (dr) parts.push(`${dr > 0 ? '+' : '−'}${Math.abs(dr)} rep${Math.abs(dr) === 1 ? '' : 's'}`);
+  const now = calc.e1rm(L.value, s.reps), then = calc.e1rm(P.value, prev.reps);
+  const better = now !== null && then !== null ? now > then : dw > 0 || (dw === 0 && dr > 0);
+  return chip(better ? 'up' : 'down', `${better ? '▲' : '▼'} ${parts.join(', ')} vs last time`);
+}
+
+/** Exercise finished: one line with total volume and how it compares with last time. */
+function entryDoneLine(ex, entry, last) {
+  const work = entry.sets.filter((x) => x.type === 'work');
+  if (!work.length || work.some((x) => !x.done) || ex.loadType === 'cardio') return null;
+  const vol = calc.entryVolume(ex, entry);
+  const prevVol = last ? calc.entryVolume(ex, last.entry) : null;
+  const pct = vol && prevVol ? Math.round(((vol - prevVol) / prevVol) * 100) : null;
+  const prs = entry.sets.filter((x) => x.pr?.length).length;
+  return h('div', { class: `entry-done ${pct > 0 || prs ? 'up' : ''}` },
+    h('strong', null, '✓ Done'),
+    [`${work.length} set${work.length === 1 ? '' : 's'}`, vol ? `${Math.round(vol).toLocaleString()} lb moved` : null,
+      pct !== null ? `volume ${pct > 0 ? '+' : ''}${pct}% vs last` : null, prs ? `${prs} PR${prs === 1 ? '' : 's'}` : null].filter(Boolean).map((t) => h('span', null, t)));
 }
 
 function toggleDone(ex, entry, ei, s, si) {
@@ -650,11 +693,11 @@ function toggleDone(ex, entry, ei, s, si) {
     const p = lw[entry.sets.filter((x, i) => i < si && x.type === 'work').length] || null;
     if (p && s.type === 'work') { s.reps = p.reps; if (s.weight === null) s.weight = p.weight; if (s.count === null) s.count = p.count; }
   }
-  if (ex.loadType === 'cardio' && s.minutes === null) { toast('Enter minutes first'); return; }
-  if (ex.loadType !== 'cardio' && s.reps === null) { toast('Enter reps first'); return; }
-  if (ex.loadType === 'plates' && !s.plates?.length && !ex.baseWeight) { toast('Load the plates first'); return; }
-  if (ex.loadType === 'stack' && s.count === null) { toast('Enter the plate / pin number first'); return; }
-  if ((ex.loadType === 'total' || ex.loadType === 'dumbbell') && s.weight === null) { toast('Enter the weight first'); return; }
+  if (ex.loadType === 'cardio' && s.minutes === null) return nudge(s, 'Minutes', 'Enter minutes first');
+  if ((ex.loadType === 'total' || ex.loadType === 'dumbbell') && s.weight === null) return nudge(s, 'Weight', 'Enter the weight first');
+  if (ex.loadType === 'stack' && s.count === null) return nudge(s, 'Plates on stack', 'Enter the plate / pin number first');
+  if (ex.loadType === 'plates' && !s.plates?.length && !ex.baseWeight) { platePicker(ex, entry, s); return; }
+  if (ex.loadType !== 'cardio' && s.reps === null) return nudge(s, 'Reps', 'Enter reps first');
   s.done = true;
   s.doneAt = Date.now();
   S.justDone = s.id;
@@ -669,8 +712,9 @@ function toggleDone(ex, entry, ei, s, si) {
     S.justPr = s.id;
     const L = calc.setLoad(ex, s);
     const est = calc.e1rm(L.value, s.reps);
-    toast(s.pr.includes('e1RM') && est ? `New PR! Est. 1RM ${calc.fmtNum(est)} ${L.unit === 'lb' ? 'lb' : L.unit}` : `New PR! Most ${s.pr.join(' + ')}`, 'pr');
-  }
+    toast(s.pr.includes('e1RM') && est ? `New PR · est. 1RM ${calc.fmtNum(est)} ${L.unit === 'lb' ? 'lb' : L.unit}` : `New PR · most ${s.pr.join(' + ')}`, 'pr');
+    haptic(2);
+  } else haptic();
 
   const d = calc.restDecision(cw.entries, ei, si);
   if (d.rest) {
@@ -684,6 +728,17 @@ function toggleDone(ex, entry, ei, s, si) {
   }
   saveNow();
   rerender();
+}
+
+/** Point at the box that's missing instead of only telling: shake it, highlight it and put the cursor there. */
+function nudge(s, label, msg) {
+  const el = document.querySelector(`[data-set="${s.id}"] [aria-label="${label}"]`);
+  if (el) {
+    el.classList.remove('need'); void el.offsetWidth; el.classList.add('need');
+    el.addEventListener('input', () => el.classList.remove('need'), { once: true });
+    el.focus();
+  }
+  toast(msg);
 }
 
 function nextUpLabel(ei, si) {

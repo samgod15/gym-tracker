@@ -44,20 +44,56 @@ export function svgEl(tag, attrs = {}, ...children) {
 
 let toastTimer = null;
 /** Short message at the top. Pass { action: { label, run } } for a tappable button such as Undo. */
-export function toast(msg, kind = '', { action = null } = {}) {
+/**
+ * Small "island" message at the top. It stays long enough to read (longer for longer text and for Undo),
+ * pauses while you touch it, and goes away when you tap it or flick it up. A new message replaces the old one.
+ */
+export function toast(msg, kind = '', { action = null, ms = null } = {}) {
   let el = document.getElementById('toast');
   if (!el) {
     el = h('div', { id: 'toast', role: 'status', 'aria-live': 'polite' });
     document.body.appendChild(el);
+    let y0 = null;
+    el.addEventListener('pointerdown', (e) => { y0 = e.clientY; el._pause?.(); });
+    el.addEventListener('pointerup', (e) => {
+      const flick = y0 !== null && e.clientY - y0 < -12;
+      const tapText = !e.target.closest('.toast-action');
+      y0 = null;
+      if (flick || tapText) el._hide?.(); else el._resume?.();
+    });
+    el.addEventListener('pointercancel', () => { y0 = null; el._resume?.(); });
   }
-  const hide = () => (el.className = 'toast');
+  const hide = () => { clearTimeout(toastTimer); el.className = 'toast'; };
+  const life = ms ?? (action ? 7000 : kind === 'pr' ? 5000 : Math.min(6500, Math.max(3500, 1800 + msg.length * 55)));
+  let left = life, startedAt = Date.now();
+  const run = () => { startedAt = Date.now(); clearTimeout(toastTimer); toastTimer = setTimeout(hide, left); el.style.setProperty('--life', `${left}ms`); el.classList.remove('paused'); };
+  el._hide = hide;
+  el._pause = () => { clearTimeout(toastTimer); left = Math.max(1200, left - (Date.now() - startedAt)); el.classList.add('paused'); };
+  el._resume = run;
+  el.className = 'toast';
+  void el.offsetWidth; // restart the entrance + countdown animation
   el.className = `toast show ${kind} ${action ? 'has-action' : ''}`;
-  el.textContent = msg;
-  if (action) {
-    el.appendChild(h('button', { class: 'toast-action', onclick: () => { hide(); clearTimeout(toastTimer); action.run(); } }, action.label));
-  }
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(hide, action ? 5000 : 2600);
+  el.replaceChildren(...[
+    kind === 'pr' ? h('span', { class: 'toast-ico', 'aria-hidden': 'true' }, '🏆') : null,
+    h('span', { class: 'toast-msg' }, msg),
+    action ? h('button', { class: 'toast-action', onclick: () => { hide(); action.run(); } }, action.label) : null,
+    h('span', { class: 'toast-life', 'aria-hidden': 'true' })].filter(Boolean));
+  run();
+}
+
+/** A light tap you can feel on iPhone (iOS 18+ gives haptics to switch toggles); does nothing elsewhere. */
+let hapticEl = null;
+export function haptic(times = 1) {
+  try {
+    if (navigator.vibrate) { navigator.vibrate(times > 1 ? [12, 60, 12] : 12); return; }
+    if (!hapticEl) {
+      const input = h('input', { type: 'checkbox', switch: '', id: 'gt-haptic', tabindex: '-1', 'aria-hidden': 'true' });
+      hapticEl = h('label', { for: 'gt-haptic', class: 'sr', 'aria-hidden': 'true' }, input);
+      document.body.appendChild(hapticEl);
+    }
+    hapticEl.click();
+    if (times > 1) setTimeout(() => hapticEl.click(), 110);
+  } catch {}
 }
 
 /** Bottom sheet. content: Node or (close) => Node. Returns close(). */

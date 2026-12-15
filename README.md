@@ -6,6 +6,7 @@ An iPhone home-screen app for logging weights, sets and reps, with PRs, progress
 - **Set types:** warm-up, working and drop sets, supersets, and RIR for each set
 - **First open:** a short setup (sex, age, weight, height, goal, activity) and a starter plan: Upper / Lower, Push / Pull / Legs, Full Body A / B, or empty. Each workout pre-fills with your numbers from last time.
 - **Progress:** an estimated 1-rep max chart for each exercise, your PRs (best e1RM, heaviest set, most reps) and every past session
+- **Set feedback that stays put:** when you tick a set, a small note appears on that set (🏆 PR, ▲ +5 lb vs last time, = matched last time). Finishing an exercise adds a summary line (sets, lb moved, volume vs last time, PRs). If something's missing, the empty box shakes and gets the cursor. Pop-up messages are a slim pill at the top with a countdown line: touch to pause, tap or flick up to close.
 - **Rest timer:** starts on its own when you check off a set. It skips the rest between superset partners and before a drop set.
 - **Strength level:** Beginner to Elite for bench, squat, deadlift, OHP, RDL, leg press, pulldown, pull-ups, DB press, curls and hip thrust, scaled to your sex and bodyweight from StrengthLevel.com averages.
 - **Daily targets:** calories from Mifflin-St Jeor × activity, adjusted for your goal (lose fat, recomp, build muscle, maintain), plus protein, carbs and fat. After 2 weeks of weigh-ins it compares your real weekly rate with the goal and suggests an adjustment.
