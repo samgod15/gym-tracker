@@ -109,4 +109,30 @@ test('lines rebuilt from pdf.js items: same baseline joins, wide gaps make cells
   assert.equal(lines[1].cells[0].text, 'Bench press');
 });
 
+test('cover-page overview grid + long day headings + "SETS × REPS" table + 3a/3b supersets', () => {
+  const C = (...cols) => { const cells = cols.map(([text, x]) => ({ text, x, w: text.length * 4.5 })); return { text: cells.map((c) => c.text).join('  '), size: 8.5, cells }; };
+  const hdr = () => C(['#', 50], ['EXERCISE', 71], ['SETS × REPS', 235], ['RIR', 292], ['REST', 320], ['CUE', 364]);
+  const r = parsePlan([
+    L('Block Plan', 27),
+    C(['DAY 1', 51], ['DAY 2', 156], ['DAY 3', 261]),
+    C(['Upper A', 51], ['Lower A', 156], ['Upper B', 261]),
+    C(['Calibrate', 51], ['Progress', 183], ['Push', 314], ['Deload', 445]),
+    L('- 90/90 breathing, 3 x 5 breaths. On your back, feet on a wall, exhale fully.', 10),
+    C(['DAY 1 Upper A Chest & Back', 49], ['25 sets · ~70 min', 506]), hdr(),
+    C(['1', 50], ['Incline DB press (neutral grip)', 71], ['3 × 6–10', 235], ['1–2', 292], ['2–3 min', 320], ['30° bench; deep stretch', 364]),
+    C(['3a Machine chest press', 50], ['3 × 8–12', 235], ['1', 292], ['—', 320], ['Pause in the stretch', 364]),
+    C(['3b Lat pulldown', 50], ['3 × 8–12', 235], ['1', 292], ['2 min', 320], ['Full stretch', 364]),
+    C(['DAY 2 Lower A Quads', 49], ['24 sets · ~70 min', 506]), hdr(),
+    C(['1', 50], ['Leg press', 71], ['3 × 8–12', 235], ['1–2', 292], ['2–3 min', 320], ['Feet mid-platform', 364]),
+    C(['DAY 3 Upper B Shoulders & Arms', 49], ['26 sets · ~70 min', 505]), hdr(),
+    C(['1a', 50], ['Bayesian cable curl', 71], ['3 × 10–15', 235], ['0–1', 292], ['—', 320], ['Per arm', 364]),
+    C(['1b Seated dip machine', 50], ['3 × 8–12', 235], ['1', 292], ['90 s', 320], ['Neutral handles', 364]),
+  ]);
+  assert.deepEqual(r.days.map((d) => [d.name, d.items.length]), [['Upper A Chest & Back', 3], ['Lower A Quads', 1], ['Upper B Shoulders & Arms', 2]]);
+  const [inc, mcp, lat] = r.days[0].items;
+  assert.deepEqual([inc.name, inc.sets, inc.reps, inc.restSec, inc.note], ['Incline DB press (neutral grip)', 3, '6–10', 150, 'RIR 1–2, 30° bench; deep stretch']);
+  assert.deepEqual([mcp.group, lat.group, lat.restSec], ['A', 'A', 120]);
+  assert.deepEqual(r.days[2].items.map((i) => [i.name, i.group]), [['Bayesian cable curl', 'A'], ['Seated dip machine', 'A']]);
+});
+
 console.log(`${n} tests passed`);

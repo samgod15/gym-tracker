@@ -108,6 +108,8 @@ function cleanName(raw) {
   let group = null;
   const g = /^\(?([A-Ea-e])\s?([1-4])\s*[.):\-–]?\s+/.exec(s);
   if (g) { group = g[1].toUpperCase(); s = s.slice(g[0].length); }
+  const ng = !g && /^\(?(\d{1,2})\s?([a-eA-E])\s*[.):\-–]?\s+/.exec(s); // "3a Machine press" = superset 3
+  if (ng) { group = `#${ng[1]}`; s = s.slice(ng[0].length); }
   s = s.replace(/^(?:\d{1,2}\s*[.)]\s*|\d{1,2}\s+(?=[a-z])|[-•*–·▪●◦>]\s*|\(?[a-e]\)\s+)/i, '');
   s = s.replace(/^(?:finisher|finish|cardio|warm[\s-]?up|cool[\s-]?down|superset|circuit|accessory|main lift|optional)\s*:\s*(?=\S)/i, '');
   s = s.replace(/\s*[-–—:|,@]+\s*$/g, '').replace(/^\s*[-–—:|,]+\s*/, '');
@@ -116,12 +118,24 @@ function cleanName(raw) {
   return { name: s, group };
 }
 
+/** Drop trailing summaries such as "25 sets · ~70 min" or "(60 min)" from a heading. */
+const stripSummary = (t) => cleanSpaces(t)
+  .replace(/\s*[([]?\s*~?\d{1,3}\s*(?:total\s*)?(?:working\s*)?sets?\b.*$/i, '')
+  .replace(/\s*[([·•|,–-]?\s*~?\d{1,3}(?:\s*[-–]\s*\d{1,3})?\s*min(?:utes)?\b.*$/i, '')
+  .trim();
+
 function isHeader(line, bodySize) {
-  const t = line.text.trim();
-  if (t.length > 48 || t.length < 3) return false;
+  const cells = line.cells || [];
+  // an overview grid ("DAY 1 | DAY 2 | DAY 3…", "Calibrate | Progress | Push | Deload") is not a heading
+  if (cells.length >= 3 && cells.filter((c) => DAY_RE.test(c.text) || SPLIT_WORDS.test(c.text)).length >= 2) return false;
+  if (cells.length >= 3) return false;
+  const first = cells.length > 1 && DAY_RE.test(cells[0].text) ? cells[0].text : line.text;
+  const t = stripSummary(first);
+  if (t.length > 60 || t.length < 3) return false;
   if (findSetRep(t)) return false;
   const words = t.split(/\s+/).length;
   if (DAY_RE.test(t)) return true;
+  if (t.length > 48) return false;
   const big = line.size >= bodySize * 1.25;
   if (SPLIT_WORDS.test(t) && (words <= 4 || /day|session|workout|:/i.test(t)) && !/\b(press|curl|raise|row|extension|squat|deadlift|fly|flye|pulldown|pushdown|lunge|thrust|crunch)\b/i.test(t)) return true;
   if (big && words <= 6 && !/\d+\s*(x|×|sets?)/i.test(t)) return 'maybe';
@@ -129,11 +143,34 @@ function isHeader(line, bodySize) {
 }
 
 function dayName(header) {
-  let s = cleanSpaces(header).replace(/^week\s*\d+\s*(?:[-–—:,|.]\s*)?/i, '');
-  const m = /^(day\s*\d+|session\s*\d+)\s*(?:[-–—:,|.(]\s*)?(.*)$/i.exec(s);
-  if (m && m[2] && m[2].replace(/[)\s]/g, '').length > 1) s = m[2].replace(/\)\s*$/, '');
+  let s = stripSummary(header).replace(/^week\s*\d+\s*(?:[-–—:,|.]\s*)?/i, '');
+  for (let k = 0; k < 2; k++) { // "DAY 5 Day 5 Arms…" repeats the label
+    const m = /^(day\s*\d+|session\s*\d+)\s*(?:[-–—:,|.(]\s*)?(.*)$/i.exec(s);
+    if (m && m[2] && m[2].replace(/[)\s]/g, '').length > 1) s = m[2].replace(/\)\s*$/, '');
+  }
   s = s.replace(/\s*[:\-–—|]+\s*$/, '').trim();
   return s.length > 40 ? s.slice(0, 40).trim() : s;
+}
+
+function isTableHeader(line) {
+  const t = line.text || '';
+  return (line.cells?.length || 0) >= 3 && HEADER_ROW.test(t) && /\bsets?\b/i.test(t) && (/\breps?\b/i.test(t));
+}
+function tableCols(line) {
+  const cols = { dataLeft: Infinity };
+  for (const c of line.cells) {
+    const k = c.text.toLowerCase().trim();
+    const x = { mid: c.x + (c.w || 0) / 2, left: c.x };
+    const data = () => { cols.dataLeft = Math.min(cols.dataLeft, c.x); };
+    if (/exercise|movement|lift/.test(k)) cols.name = c.x;
+    else if (/sets?\s*[x×*\/]\s*reps?/.test(k)) { cols.setsreps = x; data(); }
+    else if (/^sets?\b/.test(k)) { cols.sets = x; data(); }
+    else if (/^reps?\b|rep range/.test(k)) { cols.reps = x; data(); }
+    else if (/^(rir|rpe)\b/.test(k)) { cols.rir = x; cols.rirLabel = k; data(); }
+    else if (/^rest/.test(k)) { cols.rest = x; data(); }
+    else if (/note|tempo|cue|tip|comment/.test(k)) { cols.notes = x; data(); }
+  }
+  return cols;
 }
 
 const dayKey = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -152,11 +189,14 @@ export function parsePlan(lines) {
   let weeks = 0;
   let supersetNext = null;
 
-  const startDay = (name) => {
+  // a line just above a table's header row is that table's day heading
+  const tableAhead = new Set();
+  lines.forEach((l, i) => { if (isTableHeader(l) && i > 0) tableAhead.add(i - 1); });
+  const startDay = (name, strong = false) => {
     const key = dayKey(name);
     pending = null; table = null;
     if (seen.has(key)) { cur = seen.get(key); skip = true; return; } // same day in a later week: keep the first
-    cur = { name, items: [] }; skip = false;
+    cur = { name, items: [], strong, groups: {} }; skip = false;
     seen.set(key, cur); days.push(cur);
   };
   const ensureDay = () => { if (!cur) startDay(`Workout ${days.length + 1}`); };
@@ -165,6 +205,11 @@ export function parsePlan(lines) {
     ensureDay();
     if (!it.name || it.name.length < 2 || it.name.length > 60 || !/[a-z]/i.test(it.name)) return;
     if (supersetNext && !it.group) it.group = supersetNext.letter;
+    if (it.group && it.group.startsWith('#')) { // number-based supersets → A, B, C… within the day
+      cur.groups[it.group] = cur.groups[it.group] || String.fromCharCode(65 + Object.keys(cur.groups).length % 26);
+      it.group = cur.groups[it.group];
+    }
+    it.note = (it.note || '').slice(0, 60);
     cur.items.push(it);
   };
 
@@ -174,41 +219,45 @@ export function parsePlan(lines) {
     if (!text || NOISE.test(text)) continue;
     if (/^week\s*\d+\b/i.test(text)) weeks = Math.max(weeks, Number(/\d+/.exec(text)[0]));
 
-    // table header row: Exercise | Sets | Reps ...
-    if (line.cells.length >= 3 && HEADER_ROW.test(text) && /\bsets?\b/i.test(text) && /\breps?\b/i.test(text)) {
-      const cols = {};
-      for (const c of line.cells) {
-        const k = c.text.toLowerCase();
-        const x = c.x + (c.w || 0) / 2;
-        if (/exercise|movement|lift/.test(k)) cols.name = c.x;
-        else if (/^sets?\b/.test(k)) { cols.sets = x; cols.setsLeft = c.x; }
-        else if (/^reps?\b|rep range/.test(k)) cols.reps = x;
-        else if (/^rest/.test(k)) cols.rest = x;
-        else if (/note|tempo|rpe|rir|cue/.test(k)) cols.notes = x;
-      }
-      if (cols.sets != null && cols.reps != null) { table = cols; pending = null; continue; }
+    // table header row: Exercise | Sets | Reps …  or  # | Exercise | Sets × Reps | RIR | Rest | Cue
+    if (isTableHeader(line)) {
+      table = tableCols(line); pending = null;
+      continue;
     }
 
-    const hdr = isHeader(line, bodySize);
+    const hdr = tableAhead.has(i) && !findSetRep(text) && stripSummary(text).length <= 70 ? true : isHeader(line, bodySize);
     if (hdr === true || (hdr === 'maybe' && !table)) {
       if (/^(rest day|rest|off|active recovery)$/i.test(text)) { cur = null; skip = true; continue; }
-      startDay(dayName(text));
+      const strong = tableAhead.has(i) || DAY_RE.test(stripSummary(line.cells?.length > 1 && DAY_RE.test(line.cells[0].text) ? line.cells[0].text : text));
+      startDay(dayName(line.cells?.length > 1 && DAY_RE.test(line.cells[0].text) ? line.cells[0].text + ' ' + line.cells.slice(1).map((c) => c.text).join(' ') : text), strong);
       continue;
     }
     if (/^superset\b/i.test(text)) { supersetNext = { letter: String.fromCharCode(65 + (supersetNext ? (supersetNext.letter.charCodeAt(0) - 64) % 5 : 0)), left: 2 }; continue; }
 
     // table row
     if (table && line.cells.length >= 2) {
-      const pick = (x) => { const b = line.cells.reduce((best, c) => { const d = Math.abs(c.x + (c.w || 0) / 2 - x); return !best || d < best.d ? { c, d } : best; }, null); return b && b.d <= 50 ? b.c : null; };
-      const nameCell = line.cells.filter((c) => c.x + (c.w || 0) / 2 < table.setsLeft - 2).map((c) => c.text).join(' ') || line.cells[0].text;
-      const setsCell = pick(table.sets); const repsCell = pick(table.reps);
-      const sets = setsCell && /^\d{1,2}$/.test(setsCell.text.trim()) ? Number(setsCell.text.trim()) : null;
-      if (sets && repsCell && repsCell !== setsCell) {
-        const { name, group } = cleanName(nameCell);
-        const restCell = table.rest != null ? pick(table.rest) : null;
-        const notesCell = table.notes != null ? pick(table.notes) : null;
-        const restTxt = restCell && restCell !== repsCell && restCell !== setsCell ? restCell.text : '';
-        add({ name, group, sets, reps: normReps(repsCell.text), note: notesCell && notesCell !== repsCell ? notesCell.text.slice(0, 40) : '', restSec: restTxt ? restSeconds(`rest ${restTxt}`) : null, cardio: CARDIO_RE.test(name) });
+      // a cell belongs to a column if its centre or its left edge lines up with the header's
+      const pick = (col) => { if (col == null) return null; const b = line.cells.reduce((best, c) => { const d = Math.min(Math.abs(c.x + (c.w || 0) / 2 - col.mid), Math.abs(c.x - col.left)); return !best || d < best.d ? { c, d } : best; }, null); return b && b.d <= 40 ? b.c : null; };
+      const nameCells = line.cells.filter((c) => c.x + (c.w || 0) / 2 < table.dataLeft - 2 && !/^#?\d{1,2}[a-e]?$/i.test(c.text.trim()));
+      const numCell = line.cells.find((c) => c.x + (c.w || 0) / 2 < table.dataLeft - 2 && /^\d{1,2}[a-e]?$/i.test(c.text.trim()));
+      let nameTxt = nameCells.map((c) => c.text).join(' ');
+      if (numCell && /[a-e]$/i.test(numCell.text.trim())) nameTxt = `${numCell.text.trim()} ${nameTxt}`;
+      let sets = null; let reps = null;
+      if (table.setsreps != null) {
+        const c = pick(table.setsreps); const sr2 = c && findSetRep(c.text);
+        if (sr2) { sets = sr2.sets; reps = sr2.reps; }
+      } else {
+        const sc = pick(table.sets); const rc = pick(table.reps);
+        if (sc && /^\d{1,2}$/.test(sc.text.trim()) && rc && rc !== sc) { sets = Number(sc.text.trim()); reps = normReps(rc.text); }
+      }
+      if (sets && nameTxt) {
+        const { name, group } = cleanName(nameTxt);
+        const used = new Set();
+        const get = (x) => { const c = pick(x); if (!c || used.has(c)) return ''; used.add(c); return c.text.trim(); };
+        get(table.setsreps ?? table.sets); get(table.reps);
+        const rir = get(table.rir); const restTxt = get(table.rest); const cue = get(table.notes);
+        const note = [rir && /\d/.test(rir) ? `${/rpe/i.test(table.rirLabel || '') ? 'RPE' : 'RIR'} ${rir}` : '', cue].filter(Boolean).join(', ').slice(0, 60);
+        add({ name, group, sets, reps, note, restSec: restTxt && /\d/.test(restTxt) ? restSeconds(`rest ${restTxt}`) : null, cardio: CARDIO_RE.test(name) });
         if (supersetNext && --supersetNext.left <= 0) supersetNext = null;
         continue;
       }
@@ -242,7 +291,11 @@ export function parsePlan(lines) {
     else pending = null;
   }
 
-  const kept = days.filter((d) => d.items.length);
+  // When the plan has real day headings ("Day 1…", or a heading above each table), anything before the
+  // first of them is overview text (warm-ups, notes), not a workout.
+  const firstStrong = days.findIndex((d) => d.strong);
+  const scoped = firstStrong > 0 ? days.slice(firstStrong).filter((d) => d.strong || d.items.length >= 2) : days;
+  const kept = scoped.filter((d) => d.items.length).map(({ strong, groups, ...d }) => d);
   kept.forEach((d) => { if (/^workout \d+$/i.test(d.name) && kept.length === 1) d.name = 'Workout'; });
   return { days: kept, weeks };
 }

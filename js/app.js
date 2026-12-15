@@ -13,7 +13,7 @@ import * as PP from './planparse.js';
 import * as coach from './coach.js';
 const { todayISO } = calc;
 
-export const APP_VERSION = '1.7.0';
+export const APP_VERSION = '1.7.1';
 
 // ---------------------------------------------------------------- state
 const S = {
@@ -1136,7 +1136,7 @@ function openPlanReview(found, planRec, { onDone } = {}) {
         ['add', 'Add them next to my routines', null],
       ].filter(Boolean);
       fill(wrap,
-        h('p', { class: 'muted small' }, `Found ${days.length} workout${days.length === 1 ? '' : 's'} in “${planRec.name}”.${found.weeks > 1 ? ` It covers ${found.weeks} weeks; these are the first week’s workouts.` : ''} Check them over: tap an exercise to change what it’s matched to.`),
+        h('p', { class: 'muted small' }, `Found ${days.length} workout${days.length === 1 ? '' : 's'} in “${planRec.name}”.${found.weeks > 1 ? ` It covers ${found.weeks} weeks; these are the first week’s workouts.` : ''} Check them over: tap an exercise to change what it’s matched to, or ⋯ to move it, start a new day from it, or remove it.`),
         days.map((d, di) => h('div', { class: `card stack review-day ${d.include ? '' : 'off'}` },
           h('div', { class: 'row gap' },
             h('input', { type: 'checkbox', checked: d.include, 'aria-label': `Include ${d.name}`, onchange: (e) => { d.include = e.target.checked; draw(); } }),
@@ -1149,8 +1149,10 @@ function openPlanReview(found, planRec, { onDone } = {}) {
               it.group || it.note ? h('span', { class: 'muted tiny' }, [it.group ? `Superset ${it.group}` : '', it.note].filter(Boolean).join(', ')) : null),
             h('input', { class: 'num mini-num', inputmode: 'numeric', value: it.sets, 'aria-label': `${it.name} sets`, oninput: (e) => (it.sets = Math.max(1, Math.min(12, parseInt(e.target.value, 10) || 1))) }),
             h('input', { class: 'mini-reps', value: it.reps, 'aria-label': `${it.name} reps`, oninput: (e) => (it.reps = e.target.value) }),
-            h('button', { class: 'icon-btn sm', 'aria-label': `Remove ${it.name}`, onclick: () => { d.items.splice(ii, 1); draw(); } }, '✕'))),
+            h('button', { class: 'icon-btn sm', 'aria-label': `Options for ${it.name}`, onclick: () => reviewItemMenu(di, ii) }, '⋯'))),
           d.items.length ? null : h('p', { class: 'muted small' }, 'No exercises left in this one.'))),
+        h('button', { class: 'btn small ghost', onclick: () => { days.push({ name: `Day ${days.length + 1}`, include: true, items: [] }); draw(); } }, '+ Add a day'),
+        found.text ? h('details', { class: 'coach-why' }, h('summary', null, 'Show what the app read from the PDF'), h('pre', { class: 'plan-raw' }, found.text)) : null,
         h('div', { class: 'opt-list' }, modes.map(([k, label, hint]) => h('button', { class: `opt ${mode === k ? 'on' : ''}`, onclick: () => { mode = k; draw(); } },
           h('strong', null, label), hint ? h('span', null, hint) : null))),
         newCount ? h('p', { class: 'muted small' }, `${newCount} new exercise${newCount === 1 ? '' : 's'} will be added to your library. You can set how the weight is entered later in Progress → exercise → Edit.`) : null,
@@ -1162,6 +1164,18 @@ function openPlanReview(found, planRec, { onDone } = {}) {
         } }, `Create ${included.length} routine${included.length === 1 ? '' : 's'}`),
         h('button', { class: 'link center', onclick: () => { close(); if (onDone) onDone(); } }, 'Not now'));
     };
+    function reviewItemMenu(di, ii) {
+      const it = days[di].items[ii];
+      sheet((closeMenu) => {
+        const act = (fn) => () => { fn(); closeMenu(); draw(); };
+        return h('div', { class: 'stack' },
+          h('p', { class: 'muted small' }, 'Move to'),
+          days.map((d, k) => k === di ? null : h('button', { class: 'btn block ghost', onclick: act(() => { days[di].items.splice(ii, 1); d.items.push(it); }) }, d.name || `Day ${k + 1}`)),
+          ii > 0 ? h('button', { class: 'btn block', onclick: act(() => { const rest = days[di].items.splice(ii); days.splice(di + 1, 0, { name: `Day ${days.length + 1}`, include: true, items: rest }); }) }, 'Start a new day from here') : null,
+          h('button', { class: 'btn block', onclick: act(() => { days[di].items.splice(ii, 1); days.splice(di + 1, 0, { name: it.name, include: true, items: [it] }); }) }, 'Move to a new day'),
+          h('button', { class: 'btn danger-ghost block', onclick: act(() => days[di].items.splice(ii, 1)) }, 'Remove'));
+      }, { title: it.name });
+    }
     draw();
     return wrap;
   }, { title: 'Set up routines from your plan' });

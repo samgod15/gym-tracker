@@ -24,6 +24,12 @@ An iPhone home-screen app for logging weights, sets and reps, with PRs, progress
 3. Go to **Settings → Pages**. Under *Build and deployment → Source*, pick **Deploy from a branch**, set the branch to **main** and the folder to **/(root)**, then click **Save**.
 4. After a minute or two the site will be live at `https://YOUR-USERNAME.github.io/gym-tracker/`. The Pages screen shows this link.
 
+
+### v1.7.1 — smarter plan reader
+- Reads plans with long day headings ("DAY 3 Upper B … 26 sets · ~70 min"), "SETS × REPS" columns, numbered supersets (3a/3b) and RIR/cue columns.
+- Ignores overview grids and intro pages so they don't become fake days.
+- Review screen: ⋯ on any exercise to move it to another day, start a new day from it, or remove it; "+ Add a day"; "Show what the app read from the PDF".
+
 ## 2. Install it on your iPhone
 
 1. Open that link in **Safari**.

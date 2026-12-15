@@ -185,6 +185,6 @@ export async function readText(plan) {
 export async function readWorkouts(plan) {
   const pages = await readText(plan);
   const lines = linesFromItems(pages);
-  return { ...parsePlan(lines), hasText: lines.length > 3 };
+  return { ...parsePlan(lines), hasText: lines.length > 3, text: lines.map((l) => l.text).join('\n') };
 }
 

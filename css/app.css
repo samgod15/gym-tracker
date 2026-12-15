@@ -636,3 +636,4 @@ input[type="date"] { -webkit-appearance: none; appearance: none; }
 .next-hint.kind-down { background: rgba(242, 169, 59, .12); border-color: rgba(242, 169, 59, .35); }
 .next-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .next-text strong { font-size: 15px; }
+.plan-raw { white-space: pre-wrap; font-size: 11.5px; max-height: 260px; overflow: auto; background: var(--steel-2); padding: 8px; border-radius: var(--r-sm); margin: 6px 0 0; }
