@@ -13,6 +13,7 @@ An iPhone home-screen app for logging weights, sets and reps, with PRs, progress
 - **Your plan:** add your program as a PDF (or a photo or screenshot of it). It shows page by page on the Train tab and from the **Plan** button during a workout, works offline, and syncs to your account.
 - **Coach:** suggestions built from your own logs that get more specific as you log more. It gives a next weight for each lift (with a one-tap **Use** in the workout), weekly sets per muscle and how often each is trained, plateau alerts, calorie changes from your real weight trend, protein per meal, waist-to-height ratio, and a week plan built from the days you usually train. Each suggestion has a **Why** with the research behind it.
 - **Plan → routines:** when the PDF has text, the app reads the workouts, exercises, sets, reps, supersets (A1/A2), rest and notes, matches them to your exercise library, and shows them for you to check before it creates the routines. Uploading a new plan replaces the routines made from the old one and keeps routines you built yourself. New users can pick **Use my own plan** during setup.
+- **Smarter plan reader (v1.7.1):** handles long day headings ("DAY 3 Upper B … 26 sets · ~70 min"), SETS × REPS columns, numbered supersets (3a/3b) and RIR/cue columns, and skips overview grids and intro pages. On the review screen, tap ⋯ on an exercise to move it to another day, start a new day from it, or remove it. You can also add a day there, or see the exact text the app read from the PDF.
 
 ---
 
@@ -24,11 +25,6 @@ An iPhone home-screen app for logging weights, sets and reps, with PRs, progress
 3. Go to **Settings → Pages**. Under *Build and deployment → Source*, pick **Deploy from a branch**, set the branch to **main** and the folder to **/(root)**, then click **Save**.
 4. After a minute or two the site will be live at `https://YOUR-USERNAME.github.io/gym-tracker/`. The Pages screen shows this link.
 
-
-### v1.7.1 — smarter plan reader
-- Reads plans with long day headings ("DAY 3 Upper B … 26 sets · ~70 min"), "SETS × REPS" columns, numbered supersets (3a/3b) and RIR/cue columns.
-- Ignores overview grids and intro pages so they don't become fake days.
-- Review screen: ⋯ on any exercise to move it to another day, start a new day from it, or remove it; "+ Add a day"; "Show what the app read from the PDF".
 
 ## 2. Install it on your iPhone
 
@@ -60,7 +56,7 @@ An iPhone home-screen app for logging weights, sets and reps, with PRs, progress
 | Delete a set | Swipe the set left, or tap **− Set** to remove the last one. **Undo** appears for 5 seconds. |
 | Remove an exercise from today's workout | The 🗑 next to its name (Undo appears) |
 | Add or view your plan PDF | **Train → Add plan**. During a workout, tap **Plan**. |
-| Turn the plan into routines | Happens after upload. To redo it: **Train → Your plan → Update**. Tap an exercise in the review to change what it's matched to. |
+| Turn the plan into routines | Happens after upload. To redo it: **Train → Your plan → Update**. Tap an exercise in the review to change its match; ⋯ to move it or split the day. |
 | Superset, rest time, reorder, swap or remove an exercise | Tap the exercise name (⋯) |
 | Plate-loaded machines | Tap the load box, then tap plates for **one side**. Set the empty bar or sled weight under Progress → exercise → **Edit**. |
 | Stack machines without lb markings | Enter the plate or pin number. To chart in lbs, set **lbs per plate** in Edit. |
