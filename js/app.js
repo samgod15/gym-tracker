@@ -11,9 +11,10 @@ import * as install from './install.js';
 import * as plan from './plan.js';
 import * as PP from './planparse.js';
 import * as coach from './coach.js';
+import * as Z from './zones.js';
 const { todayISO } = calc;
 
-export const APP_VERSION = '1.7.3';
+export const APP_VERSION = '1.8.0';
 /** Bump when the plan reader gets better, so routines read by an older one offer a re-read. */
 const PARSER_V = 2;
 
@@ -344,13 +345,34 @@ function nextRoutine() {
 }
 
 async function startFromRoutine(rt) {
-  const entries = rt.items.filter((i) => S.exercises.has(i.exerciseId)).map((i) => buildEntry(i.exerciseId, i.sets, i.group, i.reps, i.note));
+  const entries = rt.items.filter((i) => S.exercises.has(i.exerciseId)).map((i) => buildEntry(i.exerciseId, i.sets, i.group, i.reps, i.note, rt));
   await startWorkout({ name: rt.name, routineId: rt.id, entries });
 }
 
-/** New entry prefilled from the last time this exercise was done. */
-function buildEntry(exerciseId, targetSets = 3, group = null, targetReps = '', note = '') {
+// ---------- Heavy / Moderate / Light zones (js/zones.js), personalized per lifter
+const STARTER_ROUTINES = new Set(Object.values(TEMPLATES).flatMap((t) => t.routines.map((r) => r.id)));
+/** Whose reps count for this routine: your plan, your own routine, or (starter routines) the app's zones. */
+const repsOwner = (rt) => (!rt ? null : rt.fromPlan ? 'plan' : STARTER_ROUTINES.has(rt.id) ? null : 'routine');
+function zoneInfo(exerciseId, rt = null, item = null) {
   const ex = exById(exerciseId);
+  const hist = historyFor(exerciseId, S.current?.id);
+  return Z.zoneFor(ex, { profile: S.profile, hist, workoutsLogged: S.workouts.filter((w) => w.endedAt).length,
+    fixedReps: item?.reps || '', fixedBy: item?.reps ? repsOwner(rt) : null });
+}
+/** Routines as the coach should see them: starter routines use each exercise's personal zone reps. */
+function effectiveRoutines() {
+  return S.routines.map((rt) => (repsOwner(rt) ? rt : { ...rt, items: rt.items.map((it) => {
+    const z = S.exercises.has(it.exerciseId) ? zoneInfo(it.exerciseId, rt, it) : null;
+    return z ? { ...it, reps: z.reps } : it;
+  }) }));
+}
+const fmtRest = (sec) => (sec >= 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : `${sec}s`);
+
+/** New entry prefilled from the last time this exercise was done. */
+function buildEntry(exerciseId, targetSets = 3, group = null, targetReps = '', note = '', rt = null) {
+  const ex = exById(exerciseId);
+  const z = zoneInfo(exerciseId, rt, { reps: targetReps });
+  if (z && (z.source === 'auto' || z.source === 'you')) targetReps = z.reps;
   const last = historyFor(exerciseId)[0];
   const lastWork = last ? last.entry.sets.filter((s) => s.done && s.type === 'work') : [];
   const n = Math.max(1, targetSets || lastWork.length || 1);
@@ -360,7 +382,7 @@ function buildEntry(exerciseId, targetSets = 3, group = null, targetReps = '', n
     sets.push(newSet(src, ex));
   }
   const target = [targetReps ? `${n} × ${targetReps}` : '', note || ''].filter(Boolean).join(', ');
-  return { exerciseId, group: group || null, target, sets };
+  return { exerciseId, group: group || null, target, sets, zone: z?.zone || null, restSec: z && z.source !== 'plan' && !ex.restCustom ? z.rest : null };
 }
 
 function newSet(src, ex, type = 'work') {
@@ -467,7 +489,8 @@ function entryCard(entry, ei) {
         h('button', { class: 'entry-name', onclick: () => entryMenu(ei) },
           h('span', null, ex.name), entry.group ? h('span', { class: 'pill' }, entry.group) : null, h('span', { class: 'chev', 'aria-hidden': 'true' }, '⋯')),
         h('button', { class: 'icon-btn sm entry-remove', 'aria-label': `Remove ${ex.name} from this workout`, onclick: () => removeEntry(ei) }, TRASH())),
-      entry.target ? h('span', { class: 'muted small' }, `Target ${entry.target}`) : null),
+      entry.target ? h('span', { class: 'muted small' }, `Target ${entry.target}`) : null,
+      zoneTag(ex, entry)),
     h('div', { class: 'muted small last-line' }, lastText),
     cw.endedAt ? null : nextHint(ex, entry),
     h('div', { class: `set-grid head ${isCardio ? 'cardio' : ''}` },
@@ -718,7 +741,7 @@ function toggleDone(ex, entry, ei, s, si) {
 
   const d = calc.restDecision(cw.entries, ei, si);
   if (d.rest) {
-    const secs = s.type === 'warmup' ? S.settings.warmupRest : (ex.restSec ?? S.settings.defaultRest);
+    const secs = s.type === 'warmup' ? S.settings.warmupRest : (entry.restSec ?? ex.restSec ?? S.settings.defaultRest);
     const nextName = nextUpLabel(ei, si);
     if (secs > 0) timer.start(secs, nextName);
   } else if (d.next !== null && d.next !== ei) {
@@ -782,11 +805,11 @@ function entryMenu(ei) {
       h('p', { class: 'muted small' }, 'Give the exercises you alternate the same letter and keep them next to each other. Rest starts after the last one in each round.'),
       h('label', { class: 'field' }, h('span', null, `Rest after a set (seconds) — saved to ${ex.name}`),
         h('div', { class: 'row gap' }, restInput,
-          h('button', { class: 'btn small', onclick: async () => { const v = parseNum(restInput.value); if (v === null) return; await db.put('exercises', { ...ex, restSec: v }); await loadAll(); toast('Rest time saved'); close(); } }, 'Save'))),
+          h('button', { class: 'btn small', onclick: async () => { const v = parseNum(restInput.value); if (v === null) return; await db.put('exercises', { ...ex, restSec: v, restCustom: true }); for (const en of S.current?.entries || []) if (en.exerciseId === ex.id) en.restSec = null; await loadAll(); toast('Rest time saved'); close(); } }, 'Save'))),
       h('div', { class: 'row gap' },
         h('button', { class: 'btn ghost grow', disabled: ei === 0 ? true : null, onclick: () => { [cw.entries[ei - 1], cw.entries[ei]] = [cw.entries[ei], cw.entries[ei - 1]]; done(); } }, '↑ Move up'),
         h('button', { class: 'btn ghost grow', disabled: ei === cw.entries.length - 1 ? true : null, onclick: () => { [cw.entries[ei + 1], cw.entries[ei]] = [cw.entries[ei], cw.entries[ei + 1]]; done(); } }, '↓ Move down')),
-      h('button', { class: 'btn ghost block', onclick: () => { close(); pickExercise((nx) => { const fresh = buildEntry(nx.id, entry.sets.filter((x) => x.type === 'work').length || 3, entry.group); cw.entries[ei] = fresh; saveCurrent(); rerender(); }); } }, 'Swap for another exercise'),
+      h('button', { class: 'btn ghost block', onclick: () => { close(); pickExercise((nx) => { const fresh = buildEntry(nx.id, entry.sets.filter((x) => x.type === 'work').length || 3, entry.group, '', '', S.routines.find((r) => r.id === cw.routineId)); cw.entries[ei] = fresh; saveCurrent(); rerender(); }); } }, 'Swap for another exercise'),
       ex.missing ? null : h('button', { class: 'btn ghost block', onclick: () => { close(); flushCurrent().then(() => go(`#/exercise/${ex.id}`)); } }, 'Progress & settings for this exercise'),
       h('button', { class: 'btn danger-ghost block', onclick: () => { close(); removeEntry(ei); } }, 'Remove from workout'));
   }, { title: ex.name });
@@ -1277,7 +1300,7 @@ function openPlanSheet() {
 function coachData() {
   if (S.coach) return S.coach;
   S.coach = coach.analyze({
-    now: Date.now(), profile: S.profile, settings: S.settings, exercises: S.exercises, routines: S.routines,
+    now: Date.now(), profile: S.profile, settings: S.settings, exercises: S.exercises, routines: effectiveRoutines(),
     workouts: S.workouts, bodyweight: S.bodyweight, measurements: S.measurements, nextRoutineId: nextRoutine()?.id,
   });
   return S.coach;
@@ -1347,6 +1370,51 @@ async function viewCoach() {
     }),
     hidden ? h('button', { class: 'link center', onclick: async () => { S.snooze = {}; await db.setMeta('coachSnooze', {}); render(); } }, `Show ${hidden} hidden suggestion${hidden === 1 ? '' : 's'}`) : null,
     h('p', { class: 'muted tiny' }, 'Suggestions are general training and nutrition guidance from published research applied to your logs, not medical advice.'));
+}
+
+/** The Heavy / Moderate / Light light on an exercise in a workout. Tap for why, or to change it. */
+function zoneTag(ex, entry) {
+  const zone = entry.zone || zoneInfo(entry.exerciseId)?.zone;
+  if (!zone) return null;
+  const rest = entry.restSec ?? ex.restSec ?? S.settings.defaultRest;
+  return h('button', { class: `zone-tag zone-${zone}`, 'aria-label': `${Z.ZONES[zone].label}. Tap to see why or change it.`, onclick: () => zoneSheet(ex, entry) },
+    h('span', { class: 'zone-dot', 'aria-hidden': 'true' }), h('strong', null, Z.ZONES[zone].label), h('span', null, `rest ${fmtRest(rest)}`));
+}
+
+function zoneSheet(ex, entry) {
+  const cw = S.current;
+  const rt = S.routines.find((r) => r.id === cw?.routineId);
+  const item = rt?.items.find((i) => i.exerciseId === ex.id);
+  const z = zoneInfo(ex.id, rt, item);
+  if (!z) return;
+  sheet((close) => {
+    const pick = async (zone) => {
+      await db.put('exercises', { ...ex, zone: zone || null });
+      await loadAll();
+      if (entry && cw && !cw.endedAt) {
+        const nz = zoneInfo(ex.id, rt, item);
+        const n = entry.sets.filter((x) => x.type === 'work').length;
+        const note = (entry.target || '').split(', ').slice(1).join(', ');
+        entry.zone = nz.zone;
+        entry.target = [`${n} × ${nz.reps}`, note].filter(Boolean).join(', ');
+        entry.restSec = nz.source !== 'plan' && !ex.restCustom ? nz.rest : null;
+        saveNow();
+      }
+      close(); render();
+      toast(zone ? `${ex.name}: ${Z.ZONES[zone].label.toLowerCase()} from now on` : `${ex.name}: back to auto`);
+    };
+    const cur = ex.zone || 'auto';
+    return h('div', { class: 'stack zone-sheet' },
+      h('div', { class: `zone-hero zone-${z.zone}` }, h('span', { class: 'zone-dot big', 'aria-hidden': 'true' }),
+        h('div', null, h('strong', null, `${Z.ZONES[z.zone].label} · ${z.reps} reps`), h('span', { class: 'muted small' }, `${Z.ZONES[z.zone].short}. Rest about ${fmtRest(z.rest)}.`))),
+      h('ul', { class: 'zone-why' }, z.reasons.map((r) => h('li', null, r))),
+      h('p', { class: 'muted small' }, 'Whatever the zone, finish each set about 0–2 reps short of failure. A light set you stop early doesn’t build much.'),
+      h('div', { class: 'field' }, h('span', null, 'Train this exercise'),
+        h('div', { class: 'seg zone-seg' }, [['auto', 'Auto'], ['heavy', 'Heavy'], ['moderate', 'Moderate'], ['light', 'Light']].map(([k, l]) =>
+          h('button', { class: `seg-btn ${cur === k ? 'on' : ''} ${k !== 'auto' ? `zone-${k}` : ''}`, onclick: () => pick(k === 'auto' ? null : k) },
+            k !== 'auto' ? h('span', { class: 'zone-dot', 'aria-hidden': 'true' }) : null, l)))),
+      h('p', { class: 'muted tiny' }, 'Auto uses your goal, experience, any sore joints (Settings → Profile) and your own logs. Sources: Schoenfeld et al. 2017; Lopez et al. 2021.'));
+  }, { title: ex.name });
 }
 
 /** "Try 60 lb ea × 6–8" under an exercise in a live workout, with a button that fills it in. */
@@ -1534,6 +1602,7 @@ function profileEditor({ submitLabel = 'Save', onSave, onSkip } = {}) {
   const st = {
     name: p.name || '', sex: p.sex || '', age: B.ageOf(p) ?? null, units: p.units || 'metric',
     cm: p.heightCm || null, weight: latestBW(), goal: p.goal || 'maintain', activity: p.activity || 'moderate',
+    experience: p.experience || '', joints: [...(p.joints || [])],
   };
   const wrap = h('div', { class: 'stack profile-editor' });
   const draw = () => {
@@ -1557,6 +1626,12 @@ function profileEditor({ submitLabel = 'Save', onSave, onSkip } = {}) {
       h('div', { class: 'field' }, h('span', null, 'Goal'),
         h('div', { class: 'opt-grid' }, Object.entries(B.GOALS).map(([k, g]) => h('button', { class: `opt ${st.goal === k ? 'on' : ''}`, onclick: () => { st.goal = k; draw(); } },
           h('strong', null, g.label), h('span', null, g.note))))),
+      h('div', { class: 'field' }, h('span', null, 'How long have you been lifting?'),
+        h('div', { class: 'seg' }, Object.entries(Z.EXPERIENCE).map(([k, e]) => h('button', { class: `seg-btn ${st.experience === k ? 'on' : ''}`, onclick: () => { st.experience = k; draw(); } }, e.label)))),
+      h('div', { class: 'field' }, h('span', null, 'Anything that bugs you when you lift? (optional)'),
+        h('div', { class: 'chip-row' }, Object.entries(Z.JOINTS).map(([k, j]) => h('button', { class: `chip-btn ${st.joints.includes(k) ? 'on' : ''}`, 'aria-pressed': String(st.joints.includes(k)),
+          onclick: () => { st.joints = st.joints.includes(k) ? st.joints.filter((x) => x !== k) : [...st.joints, k]; draw(); } }, j.label))),
+        h('span', { class: 'muted tiny' }, 'Lifts that load these go one step lighter. Not medical advice: see a physio for real pain.')),
       h('div', { class: 'field' }, h('span', null, 'How active are you outside the gym?'),
         h('div', { class: 'opt-list' }, Object.entries(B.ACTIVITY).map(([k, a]) => h('button', { class: `opt ${st.activity === k ? 'on' : ''}`, onclick: () => { st.activity = k; draw(); } },
           h('strong', null, a.label), h('span', null, a.note))))),
@@ -1567,6 +1642,7 @@ function profileEditor({ submitLabel = 'Save', onSave, onSkip } = {}) {
         const patch = {
           name: st.name.trim(), sex: st.sex, units: st.units, heightCm: st.cm ? Math.round(st.cm * 10) / 10 : null,
           birthYear: st.age ? new Date().getFullYear() - st.age : null, goal: st.goal, activity: st.activity,
+          experience: st.experience || null, joints: st.joints,
         };
         await onSave(patch, st.weight);
       } }, submitLabel),

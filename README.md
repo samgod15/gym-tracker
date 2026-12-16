@@ -7,6 +7,14 @@ An iPhone home-screen app for logging weights, sets and reps, with PRs, progress
 - **First open:** a short setup (sex, age, weight, height, goal, activity) and a starter plan: Upper / Lower, Push / Pull / Legs, Full Body A / B, or empty. Each workout pre-fills with your numbers from last time.
 - **Progress:** an estimated 1-rep max chart for each exercise, your PRs (best e1RM, heaviest set, most reps) and every past session
 - **Set feedback that stays put:** when you tick a set, a small note appears on that set (🏆 PR, ▲ +5 lb vs last time, = matched last time). Finishing an exercise adds a summary line (sets, lb moved, volume vs last time, PRs). If something's missing, the empty box shakes and gets the cursor. Pop-up messages are a slim pill at the top with a countdown line: touch to pause, tap or flick up to close.
+- **Heavy / Moderate / Light zones (v1.8):** each exercise gets a colored light. Coral means Heavy (5–8 reps), amber means Moderate (8–12) and mint means Light (12–20). The zone sets the target reps and rest time. It's personalized to each lifter:
+  - **Kind of lift:** stable compound lifts start heavy, and small-muscle isolation work starts light.
+  - **Experience:** newer lifters learn the barbell lifts at moderate weight.
+  - **Sore joints:** lifts that load a joint you've marked go one step lighter.
+  - **Goal:** shapes the explanation shown for each zone.
+  - **Your logs:** 3+ weeks without a new best switches the rep range for a while.
+
+  Your uploaded plan's reps always win, and so do your own routines' reps. Tap the tag to see why, or pin Heavy, Moderate or Light. Experience and sore joints are set in **Settings → Profile**.
 - **Rest timer:** starts on its own when you check off a set. It skips the rest between superset partners and before a drop set.
 - **Strength level:** Beginner to Elite for bench, squat, deadlift, OHP, RDL, leg press, pulldown, pull-ups, DB press, curls and hip thrust, scaled to your sex and bodyweight from StrengthLevel.com averages.
 - **Daily targets:** calories from Mifflin-St Jeor × activity, adjusted for your goal (lose fat, recomp, build muscle, maintain), plus protein, carbs and fat. After 2 weeks of weigh-ins it compares your real weekly rate with the goal and suggests an adjustment.
@@ -98,6 +106,7 @@ js/install.js            Add to Home Screen help
 js/plan.js               plan PDF/photo: import, page rendering, storage
 js/planparse.js          reads workouts, sets and reps out of a plan's text
 js/coach.js              personal suggestions: progression, volume, calories, body, schedule
+js/zones.js              Heavy / Moderate / Light per exercise, personalized
 js/vendor/pdfjs/         pdf.js 6.2 (Mozilla, Apache-2.0) for showing PDFs
 js/firebase-config.js    ← paste your Firebase config here
 sw.js                    offline support
