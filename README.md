@@ -2,7 +2,7 @@
 
 An iPhone home-screen app for logging weights, sets and reps, with PRs, progress charts, strength levels, calorie and protein targets, a rest timer, and bodyweight and body-measurement logs. It works offline. Cloud sync through Firebase is optional. Anyone you send the link to gets their own setup and their own data.
 
-- **Logging:** total lbs, plates per side (with a plate picker), stack plates / pin #, per-dumbbell weight, bodyweight + added weight, and cardio (minutes / avg HR)
+- **Logging:** total lbs, plates per side (with a plate picker), stack plates / pin #, per-dumbbell weight, bodyweight + added weight, assisted machines (lbs of help; the app works out bodyweight − assist, and less help counts as progress), and cardio (minutes / avg HR)
 - **Set types:** warm-up, working and drop sets, supersets, and RIR for each set
 - **First open:** a short setup (sex, age, weight, height, goal, activity) and a starter plan: Upper / Lower, Push / Pull / Legs, Full Body A / B, or empty. Each workout pre-fills with your numbers from last time.
 - **Progress:** an estimated 1-rep max chart for each exercise, your PRs (best e1RM, heaviest set, most reps) and every past session
@@ -67,6 +67,7 @@ An iPhone home-screen app for logging weights, sets and reps, with PRs, progress
 | Add or view your plan PDF | **Train → Add plan**. During a workout, tap **Plan**. |
 | Turn the plan into routines | Happens after upload. To redo it: **Train → Your plan → Update**. Tap an exercise in the review to change its match; ⋯ to move it or split the day. |
 | Superset, rest time, reorder, swap or remove an exercise | Tap the exercise name (⋯) |
+| Assisted pull-up / dip machine | Tap the exercise name (⋯) → **How is this done? → Assisted machine**, then enter the assist weight. Log your bodyweight on the Body tab so it can show what you actually lift. |
 | Plate-loaded machines | Tap the load box, then tap plates for **one side**. Set the empty bar or sled weight under Progress → exercise → **Edit**. |
 | Stack machines without lb markings | Enter the plate or pin number. To chart in lbs, set **lbs per plate** in Edit. |
 | Edit the routines | **Train → ✎** next to a routine |
@@ -77,6 +78,7 @@ Estimated 1-rep max uses the Epley formula on working sets of 15 reps or fewer. 
 ## Known limits
 
 - **No rest alert while the phone is locked.** iPhone web apps can't schedule local notifications. The app keeps the screen awake during a workout (needs iOS 18.4 or later), flashes the timer green and beeps. The beep doesn't play when the phone is on silent.
+- **The moving background holds still** on the workout screen and pauses while you scroll or type, so the app stays fast. Turn it off completely in Settings if your phone is older.
 - **Deleting the Home Screen icon can delete the local data.** That's why sync and backups exist.
 - **Reading routines needs a PDF with real text.** Scans and photos can be viewed but not read into routines (there's no text in them to read). Plans laid out as lists ("Bench press 3 x 8–10") or tables (Exercise / Sets / Reps) read best; a multi-week plan uses the first week's version of each day.
 - **Plan files up to 10 MB and 40 pages.** Sync stores the file in Firestore in 700 KB pieces, because Cloud Storage for Firebase now needs the paid Blaze plan. Firestore's free tier (1 GiB) is shared by everyone who signs in to your Firebase project.

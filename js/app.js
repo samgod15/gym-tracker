@@ -14,7 +14,7 @@ import * as coach from './coach.js';
 import * as Z from './zones.js';
 const { todayISO } = calc;
 
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '1.8.1';
 /** Bump when the plan reader gets better, so routines read by an older one offer a re-read. */
 const PARSER_V = 2;
 
@@ -47,6 +47,7 @@ async function loadAll() {
   S.routines = rt.sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || a.name.localeCompare(b.name));
   S.workouts = wo.sort((a, b) => b.startedAt - a.startedAt);
   S.bodyweight = bw.sort((a, b) => b.date.localeCompare(a.date));
+  calc.setBodyweight(S.bodyweight[0]?.weight);
   S.settings = settings;
   S.histIndex = null;
   S.coach = null;
@@ -106,6 +107,7 @@ async function render() {
   fill(headRight, syncButton());
   backBtn.hidden = ROOT_TABS.includes(r.name);
   app.dataset.route = r.name;
+  fx.setCalm(r.name === 'workout' || r.name === 'welcome');
   const views = {
     train: viewTrain, workout: viewWorkout, routine: viewRoutine, history: viewHistory, session: viewSession,
     progress: viewProgress, exercise: viewExercise, body: viewBody, settings: viewSettings, welcome: viewWelcome, plan: viewPlan, coach: viewCoach,
@@ -473,7 +475,7 @@ function entryCard(entry, ei) {
   const lastText = last ? `Last ${fmtDate(last.at, { month: 'short', day: 'numeric' })}: ${lastWork.map((s) => calc.formatSet(ex, s).replace(/ @\d+ RIR/, '')).join(', ')}` : 'First time — this session sets your baseline';
 
   const isCardio = ex.loadType === 'cardio';
-  const unitHead = { total: 'lb', dumbbell: 'lb ea', plates: 'per side', stack: 'plates', bodyweight: '+lb', cardio: 'min' }[ex.loadType] || 'lb';
+  const unitHead = { total: 'lb', dumbbell: 'lb ea', plates: 'per side', stack: 'plates', bodyweight: '+lb', assisted: 'assist lb', cardio: 'min' }[ex.loadType] || 'lb';
 
   let workNo = 0;
   const rows = entry.sets.map((s, si) => {
@@ -639,7 +641,7 @@ function setRow(ex, entry, ei, s, si, badge, prev) {
   } else if (isCardio) {
     loadCell = numInput({ value: s.minutes, placeholder: prev?.minutes ?? 'min', label: 'Minutes', onInput: (v) => { s.minutes = v; onChange(); } });
   } else {
-    loadCell = numInput({ value: s.weight, placeholder: prev?.weight ?? (t === 'bodyweight' ? '0' : ''), label: t === 'bodyweight' ? 'Added weight' : 'Weight', onInput: (v) => { s.weight = v; onChange(); } });
+    loadCell = numInput({ value: s.weight, placeholder: prev?.weight ?? (t === 'bodyweight' ? '0' : ''), label: t === 'bodyweight' ? 'Added weight' : t === 'assisted' ? 'Assist' : 'Weight', onInput: (v) => { s.weight = v; onChange(); } });
   }
   const repsCell = isCardio
     ? numInput({ value: s.hr, placeholder: 'bpm', label: 'Average heart rate', decimal: false, onInput: (v) => { s.hr = v; onChange(); } })
@@ -675,6 +677,16 @@ function setNote(ex, s, prev) {
   if (ex.loadType === 'cardio') {
     const d = (s.minutes ?? 0) - (prev.minutes ?? 0);
     return d > 0 ? chip('up', `+${calc.fmtNum(d)} min vs last time`) : d < 0 ? chip('down', `${calc.fmtNum(d)} min vs last time`) : chip('same', 'Same as last time');
+  }
+  if (ex.loadType === 'assisted') {
+    const da = (Number(prev.weight) || 0) - (Number(s.weight) || 0); // positive = less help = better
+    const dr = (s.reps ?? 0) - (prev.reps ?? 0);
+    if (!da && !dr) return chip('same', '= Matched last time');
+    const parts = [];
+    if (da) parts.push(`${da > 0 ? '−' : '+'}${calc.fmtNum(Math.abs(da))} lb assist`);
+    if (dr) parts.push(`${dr > 0 ? '+' : '−'}${Math.abs(dr)} rep${Math.abs(dr) === 1 ? '' : 's'}`);
+    const better = da > 0 || (da === 0 && dr > 0);
+    return chip(better ? 'up' : 'down', `${better ? '▲' : '▼'} ${parts.join(', ')} vs last time`);
   }
   const P = calc.setLoad(ex, prev);
   const dw = L.value !== null && P.value !== null ? Math.round((L.value - P.value) * 10) / 10 : 0;
@@ -718,11 +730,13 @@ function toggleDone(ex, entry, ei, s, si) {
   }
   if (ex.loadType === 'cardio' && s.minutes === null) return nudge(s, 'Minutes', 'Enter minutes first');
   if ((ex.loadType === 'total' || ex.loadType === 'dumbbell') && s.weight === null) return nudge(s, 'Weight', 'Enter the weight first');
+  if (ex.loadType === 'assisted' && s.weight === null) return nudge(s, 'Assist', 'Enter how much the machine helps (0 = none)');
   if (ex.loadType === 'stack' && s.count === null) return nudge(s, 'Plates on stack', 'Enter the plate / pin number first');
   if (ex.loadType === 'plates' && !s.plates?.length && !ex.baseWeight) { platePicker(ex, entry, s); return; }
   if (ex.loadType !== 'cardio' && s.reps === null) return nudge(s, 'Reps', 'Enter reps first');
   s.done = true;
   s.doneAt = Date.now();
+  if (ex.loadType === 'assisted') s.bw = latestBW() ?? null;
   S.justDone = s.id;
 
   // PR check vs previous sessions + earlier sets today
@@ -803,6 +817,14 @@ function entryMenu(ei) {
       h('div', { class: 'field' }, h('span', null, 'Superset with neighbours'),
         h('div', { class: 'seg' }, ['', 'A', 'B', 'C', 'D'].map((g) => h('button', { class: `seg-btn ${(entry.group || '') === g ? 'on' : ''}`, onclick: () => { entry.group = g || null; done(); } }, g || 'None')))),
       h('p', { class: 'muted small' }, 'Give the exercises you alternate the same letter and keep them next to each other. Rest starts after the last one in each round.'),
+      ex.loadType === 'bodyweight' || ex.loadType === 'assisted' ? h('div', { class: 'field' }, h('span', null, 'How is this done?'),
+        h('div', { class: 'seg' }, [['bodyweight', 'Bodyweight / + weight'], ['assisted', 'Assisted machine']].map(([k, l]) => h('button', { class: `seg-btn ${ex.loadType === k ? 'on' : ''}`, onclick: async () => {
+          if (ex.loadType === k) { close(); return; }
+          await db.put('exercises', { ...ex, loadType: k });
+          await loadAll(); close(); render();
+          toast(k === 'assisted' ? 'Now enter how much the machine helps. Less help = progress.' : 'Now enter added weight (0 = bodyweight only)');
+        } }, l))),
+        ex.loadType === 'assisted' && !latestBW() ? h('span', { class: 'muted tiny' }, 'Log your bodyweight on the Body tab so the app can work out what you actually lift.') : null) : null,
       h('label', { class: 'field' }, h('span', null, `Rest after a set (seconds) — saved to ${ex.name}`),
         h('div', { class: 'row gap' }, restInput,
           h('button', { class: 'btn small', onclick: async () => { const v = parseNum(restInput.value); if (v === null) return; await db.put('exercises', { ...ex, restSec: v, restCustom: true }); for (const en of S.current?.entries || []) if (en.exerciseId === ex.id) en.restSec = null; await loadAll(); toast('Rest time saved'); close(); } }, 'Save'))),

@@ -134,6 +134,7 @@ export function nextTarget(ex, hist, targetReps, settings) {
   const sets = workSets(hist[0].entry);
   if (!sets.length) return null;
   const range = parseRange(targetReps);
+  if (ex.loadType === 'assisted') return assistedTarget(sets, hist, range);
   const loads = sets.map((s) => calc.setLoad(ex, s).value);
   if (loads.some((v) => v === null || v === undefined)) return null;
   const top = Math.max(...loads);
@@ -197,6 +198,35 @@ export function nextTarget(ex, hist, targetReps, settings) {
   }
   if (range) return { kind: 'reps', title: `Stay at ${fmt(top)}, go for ${Math.min(hi, minReps + 1)}+ reps`, detail: `Add a rep per set each session. At ${hi} on every set, add weight.`, apply: null };
   return null;
+}
+
+/** Assisted machines: progress = less help. Same rules as weight, run in reverse. */
+function assistedTarget(sets, hist, range) {
+  const assists = sets.map((s) => Number(s.weight));
+  if (assists.some((a) => !Number.isFinite(a))) return null;
+  const least = Math.min(...assists);
+  const reps = sets.filter((s, i) => assists[i] <= least + 1e-9).map((s) => Number(s.reps) || 0);
+  const minReps = Math.min(...reps);
+  const [lo, hi] = range || [null, 12];
+  const rangeTxt = range ? (lo === hi ? ` × ${lo}` : ` × ${lo}–${hi}`) : '';
+  if (minReps >= hi) {
+    const step = least > 50 ? 10 : 5;
+    const next = Math.max(0, least - step);
+    return next === 0
+      ? { kind: 'up', title: `Try it with no assist${rangeTxt}`, detail: `You got ${hi}+ reps on every set with only ${calc.fmtNum(least)} lb of help.`, apply: { weight: 0 } }
+      : { kind: 'up', title: `Try ${calc.fmtNum(next)} lb assist${rangeTxt}`, detail: `You got ${hi}+ reps on every set at ${calc.fmtNum(least)} lb assist. Less help = more of your own bodyweight.`, apply: { weight: next } };
+  }
+  if (range && minReps < lo) {
+    const prev = hist[1] ? workSets(hist[1].entry) : [];
+    const prevLeast = prev.length ? Math.min(...prev.map((s) => Number(s.weight))) : null;
+    const prevMin = prev.length ? Math.min(...prev.filter((s) => Number(s.weight) <= least + 1e-9).map((s) => Number(s.reps) || 0)) : null;
+    if (prevLeast === least && prevMin !== null && prevMin < lo) {
+      const more = least + 10;
+      return { kind: 'down', title: `Go up to ${calc.fmtNum(more)} lb assist${rangeTxt}`, detail: `Two sessions in a row under ${lo} reps at ${calc.fmtNum(least)} lb assist. A bit more help lets you build back up inside the range.`, apply: { weight: more } };
+    }
+    return { kind: 'hold', title: `Stay at ${calc.fmtNum(least)} lb assist, aim for ${lo}+`, detail: `You got ${minReps} last time. Hit ${lo}–${hi} on every set before taking help away.`, apply: null };
+  }
+  return range ? { kind: 'reps', title: `Stay at ${calc.fmtNum(least)} lb assist, go for ${Math.min(hi, minReps + 1)}+ reps`, detail: `At ${hi} on every set, drop the assist.`, apply: null } : null;
 }
 
 // ---------------------------------------------------------------- the analysis

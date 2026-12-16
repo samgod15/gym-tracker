@@ -76,4 +76,17 @@ t('groupEntries', () => {
   assert.equal(g.length, 3);
   assert.equal(g[1].entries.length, 2);
 });
+t('assisted machine: bodyweight minus help, less help ranks higher', () => {
+  const ax = { loadType: 'assisted' };
+  assert.deepEqual(c.setLoad(ax, { weight: 40, bw: 170 }), { value: 130, unit: 'lb', assist: 40 });
+  c.setBodyweight(180);
+  assert.equal(c.setLoad(ax, { weight: 40 }).value, 140);
+  assert.equal(c.formatLoad(ax, { weight: 40, bw: 170 }), '40 lb assist (130 lb)');
+  assert.equal(c.formatLoad(ax, { weight: 0, bw: 170 }), 'BW (170 lb)');
+  const hist = [c.sessionBest(ax, { sets: [{ type: 'work', done: true, weight: 50, reps: 8, bw: 170 }] })];
+  assert.deepEqual(c.prsForSet(ax, { type: 'work', done: true, weight: 40, reps: 8, bw: 170 }, hist).includes('e1RM'), true);
+  c.setBodyweight(null);
+  assert.equal(c.setLoad(ax, { weight: 40 }).value, -40);
+  assert.ok(c.setLoad(ax, { weight: 30 }).value > c.setLoad(ax, { weight: 40 }).value);
+});
 console.log(`\n${n} tests passed`);

@@ -6,12 +6,17 @@ export const LOAD_TYPES = {
   stack: { label: 'Stack plates / pin #', short: 'plates' },
   dumbbell: { label: 'Per dumbbell', short: 'lb ea' },
   bodyweight: { label: 'Bodyweight (+ added lbs)', short: 'BW' },
+  assisted: { label: 'Assisted machine (lbs of help)', short: 'assist' },
   cardio: { label: 'Cardio (minutes / avg HR)', short: 'min' },
 };
 
 export const SET_TYPES = ['warmup', 'work', 'drop'];
 
 const round1 = (n) => Math.round(n * 10) / 10;
+
+/** Latest bodyweight, used for assisted-machine sets logged before bodyweight was stamped on them. */
+let currentBW = null;
+export function setBodyweight(lb) { const n = Number(lb); currentBW = Number.isFinite(n) && n > 0 ? n : null; }
 const num = (v) => {
   if (v === '' || v === null || v === undefined) return null;
   const n = Number(v);
@@ -31,6 +36,8 @@ export function sumPlates(plates) {
  * - plates:    base (bar / sled) + 2 × plates on one side
  * - stack:     plate count × lbs-per-plate if set, otherwise the plate count itself
  * - bodyweight:added weight (0 = bodyweight only)
+ * - assisted:  bodyweight − assistance (the set's own bodyweight if stamped, else the latest one).
+ *               Without any bodyweight on file it falls back to −assist, so less help still ranks higher.
  */
 export function setLoad(exercise, set) {
   const t = exercise?.loadType || 'total';
@@ -49,6 +56,12 @@ export function setLoad(exercise, set) {
     }
     case 'bodyweight':
       return { value: num(set.weight) ?? 0, unit: 'lb' };
+    case 'assisted': {
+      const a = num(set.weight);
+      if (a === null) return { value: null, unit: 'lb' };
+      const bw = num(set.bw) ?? currentBW;
+      return bw ? { value: round1(Math.max(0, bw - a)), unit: 'lb', assist: a } : { value: -a, unit: 'assist', assist: a };
+    }
     case 'cardio':
       return { value: null, unit: null };
     default:
@@ -90,6 +103,7 @@ export function formatLoad(exercise, set) {
     return L.unit === 'lb' ? `${fmtNum(L.value)} lb (${fmtNum(c)} pl)` : `${fmtNum(c)} ${c === 1 ? 'plate' : 'plates'}`;
   }
   if (t === 'bodyweight') return L.value ? `BW +${fmtNum(L.value)}` : 'BW';
+  if (t === 'assisted') return L.assist === undefined ? '—' : L.assist === 0 ? (L.unit === 'lb' ? `BW (${fmtNum(L.value)} lb)` : 'BW') : `${fmtNum(L.assist)} lb assist${L.unit === 'lb' ? ` (${fmtNum(L.value)} lb)` : ''}`;
   if (t === 'dumbbell') return L.value === null ? '—' : `${fmtNum(L.value)} lb ea`;
   return L.value === null ? '—' : `${fmtNum(L.value)} lb`;
 }
@@ -157,6 +171,7 @@ export function sessionBest(exercise, entry) {
 export function progressMetric(exercise) {
   if (exercise.loadType === 'cardio') return { key: 'minutes', label: 'Minutes per session', unit: 'min' };
   if (exercise.loadType === 'bodyweight') return { key: 'bestReps', label: 'Best set (reps)', unit: 'reps' };
+  if (exercise.loadType === 'assisted' && !currentBW) return { key: 'topWeight', label: 'Least assist (less = better)', unit: null };
   return { key: 'e1rm', label: 'Estimated 1-rep max', unit: null };
 }
 

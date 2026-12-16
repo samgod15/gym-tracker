@@ -348,6 +348,7 @@ export function matchExercise(name, exercises, threshold = 0.75) {
 export function guessLoadType(name) {
   const t = ` ${tokens(name).join(' ')} `;
   if (CARDIO_RE.test(name)) return { loadType: 'cardio', baseWeight: null };
+  if (/ assist(ed)? /.test(t) && / (pull up|chin up|dip|pullup|chinup) /.test(t)) return { loadType: 'assisted', baseWeight: null };
   if (/ (pull up|chin up|push up|dip|plank|hanging|sit up|burpee|lunge walk|pistol|muscle up|inverted row|back extension|hyperextension) /.test(t) && !/ (dumbbell|barbell|cable|machine|smith) /.test(t)) return { loadType: 'bodyweight', baseWeight: null };
   if (/ (dumbbell|kettlebell) /.test(t)) return { loadType: 'dumbbell', baseWeight: null };
   if (/ (leg press|hack squat|plate|belt squat|pendulum|t bar) /.test(t)) return { loadType: 'plates', baseWeight: 0 };

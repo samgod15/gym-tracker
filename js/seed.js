@@ -46,6 +46,8 @@ export const SEED_EXERCISES = [
   E('ex-deadlift', 'Deadlift', 'plates', { base: 45, rest: 180, muscle: 'Back' }),
   E('ex-hip-thrust', 'Hip thrust (barbell)', 'plates', { base: 45, rest: 120, muscle: 'Glutes' }),
   E('ex-leg-extension', 'Leg extension', 'stack', { rest: 75, muscle: 'Quads' }),
+  E('ex-assisted-pull-up', 'Assisted pull-up (machine)', 'assisted', { rest: 120, muscle: 'Back' }),
+  E('ex-assisted-dip', 'Assisted dip (machine)', 'assisted', { rest: 120, muscle: 'Chest' }),
   E('ex-hanging-leg-raise', 'Hanging leg raise', 'bodyweight', { rest: 60, muscle: 'Abs' }),
 ];
 

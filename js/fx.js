@@ -56,7 +56,15 @@ const aurora = {
       { c: 'rgba(139, 123, 255, 0.24)', x: 0.8, y: 0.35, r: 0.85, px: 37, py: 29 },
       { c: 'rgba(40, 80, 190, 0.22)', x: 0.5, y: 0.85, r: 0.9, px: 43, py: 41 },
     ];
-    S.stars = Array.from({ length: Math.round((w * h) / 380) }, () => ({ x: Math.random(), y: Math.random() * 0.7, a: rand(0.2, 0.9), tw: rand(0.5, 2) }));
+    // most stars are drawn once into a layer; only a handful twinkle each frame
+    const stars = Array.from({ length: Math.round((w * h) / 380) }, () => ({ x: Math.random(), y: Math.random() * 0.7, a: rand(0.2, 0.9), tw: rand(0.5, 2) }));
+    S.twinkle = stars.slice(0, 24);
+    const layer = document.createElement('canvas');
+    layer.width = Math.max(1, Math.round(w)); layer.height = Math.max(1, Math.round(h));
+    const lg = layer.getContext('2d');
+    lg.fillStyle = '#ffffff';
+    for (const st of stars.slice(24)) { lg.globalAlpha = st.a * 0.8; lg.fillRect(st.x * w, st.y * h, 1, 1); }
+    S.starLayer = layer;
   },
   frame(S, ctx, t) {
     const { w, h } = S;
@@ -70,12 +78,14 @@ const aurora = {
       const r = b.r * Math.max(w, h);
       ctx.drawImage(glow(b.c, 128), x - r, y - r, r * 2, r * 2);
     }
-    for (const s of S.stars) {
+    ctx.globalAlpha = 1;
+    ctx.drawImage(S.starLayer, 0, 0, w, h);
+    ctx.fillStyle = '#ffffff';
+    for (const s of S.twinkle) {
       ctx.globalAlpha = s.a * (0.6 + 0.4 * Math.sin(t * s.tw + s.x * 40));
-      ctx.fillStyle = '#ffffff';
       ctx.fillRect(s.x * w, s.y * h, 1, 1);
     }
-    const step = 3;
+    const step = 6;
     for (const b of S.bands) {
       const len = b.len * h;
       for (let x = 0; x < w; x += step) {
@@ -95,7 +105,7 @@ const aurora = {
 /** Night Drive: a highway at night. Lane lines rush at you, tail lights pull away, headlights come
  *  toward you, city lights blur on the horizon. */
 const nightDrive = {
-  res: 1,
+  res: 0.6,
   init(S) {
     S.horizon = 0.56;
     S.dashes = Array.from({ length: 14 }, (_, i) => ({ d: 1 + i * 2.6 }));
@@ -184,7 +194,7 @@ const nightDrive = {
 
 /** Ember: sparks rising off a forge, flickering from yellow to deep red as they cool. */
 const ember = {
-  res: 1,
+  res: 0.6,
   init(S) {
     const n = Math.round(Math.min(110, (S.w * S.h) / 4200));
     S.sparks = Array.from({ length: n }, () => ember.spawn(S, true));
@@ -232,7 +242,7 @@ const ember = {
 
 /** Chalk: an overhead spotlight (CSS) with chalk dust drifting up through it. */
 const chalk = {
-  res: 1,
+  res: 0.6,
   init(S) {
     const n = Math.round(Math.min(80, (S.w * S.h) / 7000));
     S.motes = Array.from({ length: n }, () => chalk.mote(S, false));
@@ -285,7 +295,8 @@ function sizeCanvas() {
 
 function loop(now) {
   E.raf = requestAnimationFrame(loop);
-  if (now - E.last < 33) return; // ~30 fps
+  if (now - E.last < 50) return; // ~20 fps: plenty for a slow background, and half the work of 30
+  if (E.calm || now < (E.pausedUntil || 0)) return; // frozen on the workout screen and while you scroll or type
   const dt = Math.min(0.1, (now - (E.prev || now)) / 1000);
   E.prev = now;
   E.last = now;
@@ -309,7 +320,21 @@ function start() {
   else still();
 }
 
+/** Freeze the background (keeps the current frame) on busy screens like a live workout. */
+export function setCalm(on) { if (E) E.calm = !!on; }
+const pauseFor = (ms) => { if (E) E.pausedUntil = performance.now() + ms; };
+let pauseHooked = false;
+function hookPauses() {
+  if (pauseHooked) return; pauseHooked = true;
+  const opt = { capture: true, passive: true };
+  addEventListener('scroll', () => pauseFor(700), opt);
+  addEventListener('touchstart', () => pauseFor(900), opt);
+  addEventListener('touchmove', () => pauseFor(900), opt);
+  addEventListener('input', () => pauseFor(1200), opt);
+}
+
 export function initBackground(enabled = true, theme = DEFAULT_THEME) {
+  hookPauses();
   const canvas = document.getElementById('dust');
   if (!canvas || !canvas.getContext) return;
   if (!E) {

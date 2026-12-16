@@ -127,4 +127,13 @@ test('long gap nudges the next routine; waist over half of height is flagged', (
   assert.ok(r.items.some((i) => i.id.startsWith('whtr:0.54')));
 });
 
+test('assisted pull-ups: progress means less assist', () => {
+  const ex = { id: 'ap', name: 'Assisted pull-up', loadType: 'assisted' };
+  const h = (sets) => [{ at: NOW, entry: { sets: sets.map(([weight, reps]) => S({ weight, reps })) } }];
+  const up = nextTarget(ex, h([[40, 10], [40, 10], [40, 10]]), '8–10', {});
+  assert.equal(up.kind, 'up'); assert.equal(up.apply.weight, 35); assert.match(up.title, /35 lb assist/);
+  assert.equal(nextTarget(ex, h([[5, 12], [5, 12]]), '8–12', {}).apply.weight, 0);
+  assert.equal(nextTarget(ex, h([[40, 6], [40, 7]]), '8–10', {}).kind, 'hold');
+});
+
 console.log(`${n} tests passed`);

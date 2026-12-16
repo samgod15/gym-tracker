@@ -62,6 +62,9 @@ export function toast(msg, kind = '', { action = null, ms = null } = {}) {
       if (flick || tapText) el._hide?.(); else el._resume?.();
     });
     el.addEventListener('pointercancel', () => { y0 = null; el._resume?.(); });
+    // finger lifted somewhere else: never leave the message stuck on screen
+    addEventListener('pointerup', (e) => { if (y0 !== null && !el.contains(e.target)) { y0 = null; el._resume?.(); } }, true);
+    addEventListener('pointercancel', () => { if (y0 !== null) { y0 = null; el._resume?.(); } }, true);
   }
   const hide = () => { clearTimeout(toastTimer); el.className = 'toast'; };
   const life = ms ?? (action ? 7000 : kind === 'pr' ? 5000 : Math.min(6500, Math.max(3500, 1800 + msg.length * 55)));
