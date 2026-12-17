@@ -5,7 +5,15 @@ An iPhone home-screen app for logging weights, sets and reps, with PRs, progress
 - **Logging:** total lbs, plates per side (with a plate picker), stack plates / pin #, per-dumbbell weight, bodyweight + added weight, assisted machines (lbs of help; the app works out bodyweight − assist, and less help counts as progress), and cardio (minutes / avg HR)
 - **Set types:** warm-up, working and drop sets, supersets, and RIR for each set
 - **First open:** a short setup (sex, age, weight, height, goal, activity) and a starter plan: Upper / Lower, Push / Pull / Legs, Full Body A / B, or empty. Each workout pre-fills with your numbers from last time.
-- **Progress:** an estimated 1-rep max chart for each exercise, your PRs (best e1RM, heaviest set, most reps) and every past session
+- **Progress tab (v1.9):** top to bottom:
+  - **How far you've come:** workouts, weeks training, lifts stronger than at the start, total lb lifted, and bodyweight change.
+  - **Goals:** a lift at a weight × reps, a bodyweight, or workouts per week. Each shows a progress bar, where you are now, when you'll get there at your current pace, and your next step. Suggestions come from your own logs, and reached goals get a 🏆.
+  - **What's next:** the top coach tips.
+  - **Workouts per week:** a 12-week chart with your goal as a line.
+  - **Main lifts:** small trend lines for your top 4 lifts.
+  - **All exercises:** a searchable list, folded away at the bottom.
+
+  Each exercise page shows its goal, a chart with the goal line, compact records, strength level, and the last 6 sessions.
 - **Set feedback that stays put:** when you tick a set, a small note appears on that set (🏆 PR, ▲ +5 lb vs last time, = matched last time). Finishing an exercise adds a summary line (sets, lb moved, volume vs last time, PRs). If something's missing, the empty box shakes and gets the cursor. Pop-up messages are a slim pill at the top with a countdown line: touch to pause, tap or flick up to close.
 - **Heavy / Moderate / Light zones (v1.8):** each exercise gets a colored light. Coral means Heavy (5–8 reps), amber means Moderate (8–12) and mint means Light (12–20). The zone sets the target reps and rest time. It's personalized to each lifter:
   - **Kind of lift:** stable compound lifts start heavy, and small-muscle isolation work starts light.
@@ -109,6 +117,7 @@ js/plan.js               plan PDF/photo: import, page rendering, storage
 js/planparse.js          reads workouts, sets and reps out of a plan's text
 js/coach.js              personal suggestions: progression, volume, calories, body, schedule
 js/zones.js              Heavy / Moderate / Light per exercise, personalized
+js/goals.js              goals: progress, pace / ETA, suggestions
 js/vendor/pdfjs/         pdf.js 6.2 (Mozilla, Apache-2.0) for showing PDFs
 js/firebase-config.js    ← paste your Firebase config here
 sw.js                    offline support

@@ -5,16 +5,17 @@ import * as sync from './sync.js';
 import { seedIfNeeded, seedNewUser, TEMPLATES } from './seed.js';
 import * as B from './body.js';
 import * as fx from './fx.js';
-import { lineChart } from './charts.js';
+import { lineChart, sparkline, barChart } from './charts.js';
 import { h, fill, toast, sheet, confirmSheet, fmtDate, fmtDuration, debounce, relTime, haptic } from './ui.js';
 import * as install from './install.js';
 import * as plan from './plan.js';
 import * as PP from './planparse.js';
 import * as coach from './coach.js';
 import * as Z from './zones.js';
+import * as G from './goals.js';
 const { todayISO } = calc;
 
-export const APP_VERSION = '1.8.1';
+export const APP_VERSION = '1.9.0';
 /** Bump when the plan reader gets better, so routines read by an older one offer a re-read. */
 const PARSER_V = 2;
 
@@ -182,7 +183,7 @@ function cloudIcon(kind) {
 function syncState() {
   const st = sync.status();
   if (!st.configured) return { kind: 'off', label: 'Sync off' };
-  if (!st.user) return { kind: 'setup', label: 'Turn on sync' };
+  if (!st.user) return { kind: 'setup', label: 'Back up' };
   if (st.state === 'syncing') return { kind: 'busy', label: 'Syncing' };
   if (st.state === 'error') return { kind: 'err', label: 'Sync failed' };
   if (st.state === 'offline') return { kind: 'off', label: 'Offline' };
@@ -1526,40 +1527,253 @@ function seriesFor(ex) {
   return { metric, unit: unit || 'lb', points };
 }
 
+// ---------- goals + progress
+const goalsList = () => S.profile.goals || [];
+const goalCtx = () => ({ exercises: S.exercises, series: (ex) => seriesFor(ex), bodyweight: S.bodyweight, workouts: S.workouts, weeklyRate: B.weeklyRate, now: Date.now() });
+async function saveGoals(goals) { await db.saveProfile({ goals }); await loadAll(); }
+const shortDate = (t) => fmtDate(t, { month: 'short', day: 'numeric' });
+const kfmt = (n) => (n >= 100000 ? `${Math.round(n / 1000)}K` : n >= 10000 ? `${(n / 1000).toFixed(1)}K` : Math.round(n).toLocaleString());
+
+const KIND_RANK = (ex) => ({ free: 0, stable: 1, mid: 2, 'iso-big': 3, 'iso-small': 4 }[Z.kindOf(ex)] ?? 5);
+/** Lifts with an est. 1RM trend: most-trained first, big compound lifts ahead of small isolation work. */
+function mainLifts() {
+  return sortedExercises()
+    .map((ex) => ({ ex, hist: histIndex().get(ex.id) || [] }))
+    .filter(({ ex, hist }) => hist.length && calc.progressMetric(ex).key === 'e1rm')
+    .sort((a, b) => b.hist.length - a.hist.length || KIND_RANK(a.ex) - KIND_RANK(b.ex) || b.hist[0].at - a.hist[0].at)
+    .map(({ ex }) => ex);
+}
+
+/** "Now" for a lift in the goal's own terms: the weight you'd manage for the goal's reps. */
+function liftNowText(g, st) {
+  if (st.current === null) return 'Not logged yet';
+  if (st.metric.key === 'bestReps') return `${calc.fmtNum(st.current)} reps`;
+  if (st.metric.key !== 'e1rm') return `${calc.fmtNum(st.current)} ${st.unit}`;
+  const w = G.weightFor(st.current, g.reps);
+  return st.ex.loadType === 'assisted' ? `≈ ${calc.fmtNum(st.current)} lb lifted` : `≈ ${calc.fmtNum(w)} ${st.unit}${st.ex.loadType === 'dumbbell' ? ' ea' : ''} × ${g.reps}`;
+}
+
+function goalNextStep(g, st) {
+  if (st.done) return null;
+  if (g.type === 'lift') {
+    const hist = histIndex().get(g.exerciseId) || [];
+    const z = zoneInfo(g.exerciseId);
+    const t = hist.length ? coach.nextTarget(st.ex, hist, z?.reps || `${g.reps}`, S.settings) : null;
+    return t ? `Next session: ${t.title}` : 'Log this lift to get your next step';
+  }
+  if (g.type === 'bodyweight') {
+    const t = B.targets(S.profile, latestBW());
+    return t ? `Daily target: about ${t.kcal.toLocaleString()} kcal and ${t.protein} g protein` : 'Set up your profile for a daily calorie target';
+  }
+  return st.thisWeek >= g.target ? 'This week is done. Rest up.' : `Next: ${nextRoutine()?.name || 'your next workout'}`;
+}
+
+function goalCard(g, st, { onOpen = null, showName = true } = {}) {
+  const pct = Math.round(st.pct * 100);
+  const head = g.type === 'lift' ? st.label : st.label;
+  const nowTxt = g.type === 'lift' ? liftNowText(g, st) : g.type === 'bodyweight' ? `${calc.fmtNum(st.current)} lb` : `${st.thisWeek} this week`;
+  const next = goalNextStep(g, st);
+  return h('div', { class: `card goal-card ${st.done ? 'done' : ''}` },
+    h('div', { class: 'row between' },
+      h('button', { class: 'goal-title', onclick: onOpen || undefined, disabled: !onOpen },
+        showName ? h('span', { class: 'card-title' }, head) : h('span', { class: 'stat-label' }, 'Your goal'), h('span', { class: 'goal-target' }, st.done && g.type !== 'frequency' ? `🏆 ${st.setText}` : `Goal ${st.setText}`)),
+      h('button', { class: 'icon-btn sm', 'aria-label': `Edit goal: ${head}`, onclick: () => goalSheet(g) }, '⋯')),
+    h('div', { class: 'goal-bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct, 'aria-label': `${head}: ${pct}% of the way` },
+      h('i', { style: { width: `${Math.max(3, pct)}%` } })),
+    h('div', { class: 'goal-nums' }, h('span', null, h('span', { class: 'muted' }, 'Now '), h('strong', null, nowTxt)), h('span', { class: 'muted' }, `${pct}%`)),
+    h('div', { class: 'muted small' }, [st.etaText, st.trendText].filter(Boolean).join(' · ')),
+    next ? h('div', { class: 'goal-next' }, next) : null);
+}
+
+/** Add or edit a goal. draft: an existing goal, or { type, ... } prefilled (from a suggestion). */
+function goalSheet(draft = {}) {
+  const existing = draft.id ? goalsList().find((g) => g.id === draft.id) : null;
+  const st = { type: draft.type || 'lift', exerciseId: draft.exerciseId || mainLifts()[0]?.id || '', weight: draft.weight ?? null, reps: draft.reps ?? 8, target: draft.type !== 'lift' ? draft.target ?? null : null };
+  if (st.type === 'bodyweight' && st.target === null) st.target = latestBW();
+  if (st.type === 'frequency' && st.target === null) st.target = 4;
+  sheet((close) => {
+    const wrap = h('div', { class: 'stack goal-sheet' });
+    const draw = () => {
+      const ex = S.exercises.get(st.exerciseId);
+      const sr = ex ? seriesFor(ex) : null;
+      const metric = sr?.metric.key || 'e1rm';
+      const preview = previewNode();
+      const unitLabel = ex?.loadType === 'assisted' ? 'Assist (lb of help)' : ex?.loadType === 'stack' && !ex?.lbsPerPlate ? 'Plates' : ex?.loadType === 'dumbbell' ? 'Weight (lb each)' : 'Weight (lb)';
+      fill(wrap,
+        existing ? null : h('div', { class: 'seg' }, [['lift', 'Lift'], ['bodyweight', 'Bodyweight'], ['frequency', 'Workouts / week']].map(([k, l]) =>
+          h('button', { class: `seg-btn ${st.type === k ? 'on' : ''}`, onclick: () => { st.type = k; if (k === 'bodyweight') st.target = latestBW(); if (k === 'frequency') st.target = 4; draw(); } }, l))),
+        st.type === 'lift' ? [
+          h('label', { class: 'field' }, h('span', null, 'Exercise'),
+            h('select', { onchange: (e) => { st.exerciseId = e.target.value; st.weight = null; draw(); } },
+              sortedExercises().filter((x) => x.loadType !== 'cardio').map((x) => h('option', { value: x.id, selected: x.id === st.exerciseId }, x.name)))),
+          h('div', { class: 'row gap' },
+            metric === 'bestReps' ? null : h('label', { class: 'field grow' }, h('span', null, unitLabel), numInput({ value: st.weight, label: unitLabel, onInput: (v) => { st.weight = v; drawPreview(); } })),
+            h('label', { class: 'field grow' }, h('span', null, 'Reps'), numInput({ value: st.reps, label: 'Goal reps', decimal: false, onInput: (v) => { st.reps = v; drawPreview(); } }))),
+          h('div', { class: 'goal-preview' }, preview),
+        ] : st.type === 'bodyweight' ? [
+          h('label', { class: 'field' }, h('span', null, 'Goal bodyweight (lb)'), numInput({ value: st.target, label: 'Goal bodyweight', onInput: (v) => (st.target = v) })),
+          h('p', { class: 'muted small' }, latestBW() ? `You’re at ${calc.fmtNum(latestBW())} lb now. A steady 0.5–1% of bodyweight a week is the usual safe pace.` : 'Log your weight on the Body tab so progress can be tracked.'),
+        ] : [
+          h('div', { class: 'field' }, h('span', null, 'Workouts a week'),
+            h('div', { class: 'seg' }, [2, 3, 4, 5, 6].map((n) => h('button', { class: `seg-btn ${st.target === n ? 'on' : ''}`, onclick: () => { st.target = n; draw(); } }, String(n))))),
+        ],
+        h('button', { class: 'btn primary block', onclick: async () => {
+          let g;
+          if (st.type === 'lift') {
+            if (!ex || !st.reps || (metric !== 'bestReps' && st.weight === null)) { toast('Pick an exercise and fill in the goal'); return; }
+            const best = sr.points.length ? Math.max(...sr.points.map((p) => p.y)) : null;
+            g = { type: 'lift', exerciseId: ex.id, weight: st.weight, reps: st.reps, metric, target: G.liftTargetValue(ex, metric, st.weight, st.reps), start: existing?.start ?? best };
+          } else if (st.type === 'bodyweight') {
+            if (!st.target) { toast('Enter a goal weight'); return; }
+            g = { type: 'bodyweight', target: st.target, start: existing?.start ?? latestBW() };
+          } else g = { type: 'frequency', target: st.target };
+          const goal = { id: existing?.id || db.uid('goal-'), createdAt: existing?.createdAt || Date.now(), ...g, doneAt: null };
+          await saveGoals([...goalsList().filter((x) => x.id !== goal.id), goal]);
+          close(); render(); toast(existing ? 'Goal updated' : 'Goal set');
+        } }, existing ? 'Save goal' : 'Set goal'),
+        existing ? h('button', { class: 'btn danger-ghost block', onclick: async () => { await saveGoals(goalsList().filter((x) => x.id !== existing.id)); close(); render(); toast('Goal removed'); } }, 'Remove goal') : null);
+    };
+    function previewNode() {
+      const ex = S.exercises.get(st.exerciseId);
+      if (st.type !== 'lift' || !ex) return null;
+      const sr = seriesFor(ex); const metric = sr.metric.key;
+      const tv = st.reps && (metric === 'bestReps' || st.weight !== null) ? G.liftTargetValue(ex, metric, st.weight, st.reps) : null;
+      const best = sr.points.length ? Math.max(...sr.points.map((p) => p.y)) : null;
+      if (!tv || !best) return best ? h('div', { class: 'muted small' }, `Your best so far: ${calc.fmtNum(best)} ${metric === 'e1rm' ? `${sr.unit} est. 1RM` : sr.unit}.`) : null;
+      const jump = (tv - best) / best;
+      return h('div', { class: `muted small ${jump > 0.3 ? 'warn-text' : ''}` },
+        metric === 'e1rm' ? `Goal ≈ ${calc.fmtNum(tv)} ${sr.unit} est. 1RM. Your best is ${calc.fmtNum(best)} (${jump >= 0 ? '+' : ''}${Math.round(jump * 100)}%).` : `Your best is ${calc.fmtNum(best)}.`,
+        jump > 0.3 ? ' That’s a big jump, so expect it to take a while. A closer first goal can keep you motivated.' : jump <= 0 ? ' You’ve already done this. Aim a little higher?' : '');
+    }
+    const drawPreview = () => { const box = wrap.querySelector('.goal-preview'); if (box) fill(box, previewNode()); };
+    draw();
+    return wrap;
+  }, { title: existing ? 'Edit goal' : 'New goal' });
+}
+
 async function viewProgress() {
   setTitle('Progress');
-  const list = h('div', { class: 'stack' });
-  const q = h('input', { class: 'search', type: 'search', placeholder: 'Search exercises', 'aria-label': 'Search exercises', oninput: () => draw() });
-  const rows = sortedExercises().map((ex) => {
+  const done = S.workouts.filter((w) => w.endedAt).sort((a, b) => a.startedAt - b.startedAt);
+  const ctx = goalCtx();
+  const goals = goalsList();
+
+  // goals that just got reached
+  const newlyDone = [];
+  const statuses = goals.map((g) => ({ g, st: G.goalStatus(g, ctx) })).filter((x) => x.st);
+  for (const { g, st } of statuses) if (st.done && !g.doneAt && g.type !== 'frequency') newlyDone.push(g.id);
+  if (newlyDone.length) {
+    await saveGoals(goals.map((g) => (newlyDone.includes(g.id) ? { ...g, doneAt: Date.now() } : g)));
+    setTimeout(() => { toast('Goal reached!', 'pr'); haptic(2); }, 300);
+  }
+  const active = statuses.filter(({ g }) => !g.doneAt && !newlyDone.includes(g.id) || g.type === 'frequency');
+  const reached = statuses.filter(({ g }) => (g.doneAt || newlyDone.includes(g.id)) && g.type !== 'frequency').sort((a, b) => (b.g.doneAt || Date.now()) - (a.g.doneAt || Date.now()));
+
+  if (!done.length) {
+    return h('div', { class: 'page stack' },
+      h('div', { class: 'card stack empty-progress' }, h('h3', null, 'Your progress shows up here'),
+        h('p', { class: 'muted' }, 'Finish your first workout and this page fills in: how far you’ve come, your goals, and what to do next.'),
+        h('button', { class: 'btn primary', onclick: () => go('#/') }, 'Start a workout')),
+      allExercisesSection());
+  }
+
+  // ---- how far you've come
+  const first = done[0].startedAt;
+  const weeks = Math.max(1, Math.round((Date.now() - first) / (7 * 86400000)));
+  const lifts = mainLifts();
+  let up = 0; let compared = 0; let volume = 0;
+  for (const ex of lifts) {
+    const p = seriesFor(ex).points;
+    if (p.length < 2) continue;
+    compared++;
+    if (Math.max(...p.slice(-3).map((q) => q.y)) > p[0].y) up++;
+  }
+  for (const w of done) for (const e of w.entries || []) { const ex = S.exercises.get(e.exerciseId); if (ex) volume += calc.entryVolume(ex, e) || 0; }
+  const bwPts = [...S.bodyweight].sort((a, b) => a.date.localeCompare(b.date));
+  const bwLine = bwPts.length >= 2 ? `Bodyweight ${calc.fmtNum(bwPts[0].weight)} → ${calc.fmtNum(bwPts.at(-1).weight)} lb since ${shortDate(Date.parse(bwPts[0].date + 'T12:00:00'))}` : null;
+  const tile = (val, label) => h('div', { class: 'tile' }, h('div', { class: 'big-num' }, val), h('div', { class: 'stat-label' }, label));
+  const journey = h('div', { class: 'card stack journey' },
+    h('div', null, h('h3', null, 'How far you’ve come'), h('div', { class: 'muted small' }, `Since ${fmtDate(first, { month: 'short', day: 'numeric', year: 'numeric' })}`)),
+    h('div', { class: 'tiles' },
+      tile(String(done.length), done.length === 1 ? 'workout' : 'workouts'),
+      tile(String(weeks), weeks === 1 ? 'week training' : 'weeks training'),
+      compared ? tile(`${up}/${compared}`, 'lifts stronger than at the start')
+        : tile(String(done.reduce((a, w) => a + (w.entries || []).reduce((b, e) => b + e.sets.filter((x) => x.pr?.length).length, 0), 0)), 'personal records'),
+      tile(`${kfmt(volume)}`, 'lb lifted in total')),
+    bwLine ? h('div', { class: 'muted small' }, bwLine) : null);
+
+  // ---- goals
+  const suggestions = G.suggestGoals(goals, { ...ctx, mainLifts: lifts, levelFor, profile: S.profile, rateRange: B.targets(S.profile, latestBW())?.rateRange || null });
+  const goalsSec = h('div', { class: 'stack' },
+    h('div', { class: 'section-head' }, h('h2', null, 'Goals'), h('button', { class: 'btn small ghost', onclick: () => goalSheet({}) }, '+ Goal')),
+    active.length ? active.map(({ g, st }) => goalCard(g, st, { onOpen: g.type === 'lift' ? () => go(`#/exercise/${g.exerciseId}`) : g.type === 'bodyweight' ? () => go('#/body') : null })) : h('p', { class: 'muted small' }, 'Pick a goal so this page can show how close you are and what to do next.'),
+    suggestions.length ? h('div', { class: 'suggest' }, h('div', { class: 'stat-label' }, active.length ? 'Ideas from your logs' : 'Suggested for you'),
+      suggestions.slice(0, 3).map((sg) => h('div', { class: 'suggest-row' },
+        h('div', null, h('div', { class: 'small strong' }, sg.title), h('div', { class: 'muted tiny' }, sg.reason)),
+        h('button', { class: 'btn small', onclick: () => goalSheet(sg) }, 'Add')))) : null,
+    reached.length ? h('details', { class: 'reached' }, h('summary', null, `Reached (${reached.length})`),
+      reached.map(({ g, st }) => h('div', { class: 'reached-row' }, h('span', null, `🏆 ${st.label}: ${st.setText}`), h('span', { class: 'muted tiny' }, g.doneAt ? shortDate(g.doneAt) : 'today')))) : null);
+
+  // ---- what's next (top coach items)
+  const items = visibleItems().filter((it) => it.id !== 'start').slice(0, 3);
+  const nextSec = items.length ? h('div', { class: 'stack' },
+    h('div', { class: 'section-head' }, h('h2', null, 'What’s next'), h('button', { class: 'btn small ghost', onclick: () => go('#/coach') }, 'Coach')),
+    items.map((it) => coachCard(it, { compact: true }))) : null;
+
+  // ---- consistency
+  const wk = G.weeklyCounts(S.workouts, 12);
+  const freq = goals.find((g) => g.type === 'frequency');
+  const avg4 = Math.round((wk.slice(-5, -1).reduce((a, w) => a + w.count, 0) / 4) * 10) / 10;
+  const consistency = h('div', { class: 'card stack' },
+    h('div', null, h('h3', null, 'Workouts per week'), h('div', { class: 'muted small' }, `Average ${avg4} over the last 4 weeks · ${wk.at(-1).count} so far this week`)),
+    barChart({ bars: wk.map((w) => ({ label: shortDate(w.start), value: w.count, note: `Week of ${shortDate(w.start)}` })), fmt: (v) => String(v), unitText: 'workouts',
+      target: freq ? { value: freq.target, label: `Goal ${freq.target}` } : null, ariaLabel: 'Workouts per week, last 12 weeks' }));
+
+  // ---- main lifts (small multiples)
+  const liftCards = lifts.slice(0, 4).map((ex) => {
     const sr = seriesFor(ex);
-    const hist = histIndex().get(ex.id) || [];
-    return { ex, sr, lastAt: hist[0]?.at || 0 };
+    const pts = sr.points;
+    const best = Math.max(...pts.map((p) => p.y));
+    const delta = pts.length > 1 ? Math.max(...pts.slice(-3).map((q) => q.y)) - pts[0].y : 0;
+    const g = goals.find((x) => x.type === 'lift' && x.exerciseId === ex.id && !x.doneAt && x.metric === 'e1rm');
+    const lvl = levelFor(ex);
+    return h('button', { class: 'card lift-card', onclick: () => go(`#/exercise/${ex.id}`) },
+      h('div', { class: 'lift-name' }, ex.name),
+      sparkline(pts.slice(-12), { target: g ? g.target : null, label: `${ex.name} trend` }),
+      h('div', { class: 'row between baseline' },
+        h('div', { class: 'big-num sm' }, calc.fmtNum(best), h('span', { class: 'unit' }, ` ${sr.unit}`)),
+        pts.length > 1 ? h('span', { class: `small ${delta > 0 ? 'up' : 'muted'}` }, `${delta > 0 ? '▲ +' : delta < 0 ? '▼ −' : '± '}${calc.fmtNum(Math.round(Math.abs(delta) * 10) / 10)}`) : null),
+      h('div', { class: 'muted tiny' }, ['best est. 1RM', lvl ? lvl.level : null].filter(Boolean).join(' · ')));
   });
+  const liftsSec = liftCards.length ? h('div', { class: 'stack' },
+    h('div', { class: 'section-head' }, h('h2', null, 'Main lifts')),
+    h('div', { class: 'lift-grid' }, liftCards)) : null;
+
+  return h('div', { class: 'page stack progress-page' }, journey, goalsSec, nextSec, consistency, liftsSec, allExercisesSection());
+}
+
+/** Every exercise, compact and searchable, folded away at the bottom. */
+function allExercisesSection() {
+  const list = h('div', { class: 'stack' });
+  let showAll = false;
+  const q = h('input', { class: 'search', type: 'search', placeholder: 'Search exercises', 'aria-label': 'Search exercises', oninput: () => draw() });
+  const rows = sortedExercises().map((ex) => ({ ex, sr: seriesFor(ex), lastAt: (histIndex().get(ex.id) || [])[0]?.at || 0 }));
   const draw = () => {
     const term = q.value.trim().toLowerCase();
     const filt = rows.filter((r) => !term || r.ex.name.toLowerCase().includes(term));
     const logged = filt.filter((r) => r.sr.points.length).sort((a, b) => b.lastAt - a.lastAt);
     const unlogged = filt.filter((r) => !r.sr.points.length);
-    fill(list, 
-      logged.length ? h('h2', { class: 'month' }, 'Logged') : null,
-      logged.map(({ ex, sr, lastAt }) => {
-        const lvl = levelFor(ex);
-        const first = sr.points[0].y; const last = sr.points[sr.points.length - 1].y;
-        const best = Math.max(...sr.points.map((p) => p.y));
-        const delta = last - first;
-        return h('button', { class: 'card progress-row', onclick: () => go(`#/exercise/${ex.id}`) },
-          h('div', null, h('div', { class: 'card-title' }, ex.name), h('div', { class: 'muted small' }, `Last ${fmtDate(lastAt, { month: 'short', day: 'numeric' })}, ${sr.points.length} session${sr.points.length > 1 ? 's' : ''}`),
-            lvl ? h('span', { class: `level-chip lv${lvl.idx}` }, lvl.level) : null),
-          h('div', { class: 'progress-num' },
-            h('div', { class: 'big-num' }, `${calc.fmtNum(best)}`, h('span', { class: 'unit' }, ` ${sr.unit}`)),
-            h('div', { class: `small ${delta > 0 ? 'up' : 'muted'}` }, sr.points.length > 1 ? `${delta > 0 ? '▲ +' : delta < 0 ? '▼ −' : '± '}${calc.fmtNum(Math.round(Math.abs(delta) * 10) / 10)} since first` : sr.metric.key === 'e1rm' ? 'best est. 1RM' : 'best')));
-      }),
-      unlogged.length ? h('h2', { class: 'month' }, 'Not logged yet') : null,
-      unlogged.map(({ ex }) => h('button', { class: 'pick-item', onclick: () => go(`#/exercise/${ex.id}`) }, h('span', null, ex.name), h('span', { class: 'muted small' }, calc.LOAD_TYPES[ex.loadType]?.label || ''))));
+    fill(list,
+      logged.map(({ ex, sr, lastAt }) => h('button', { class: 'ex-row', onclick: () => go(`#/exercise/${ex.id}`) },
+        h('span', { class: 'ex-row-name' }, ex.name, h('span', { class: 'muted tiny' }, ` · ${shortDate(lastAt)}`)),
+        h('span', { class: 'ex-row-val' }, `${calc.fmtNum(Math.max(...sr.points.map((p) => p.y)))} ${sr.unit}`))),
+      !logged.length ? h('p', { class: 'muted small' }, term ? 'No logged exercise matches.' : 'Nothing logged yet.') : null,
+      unlogged.length ? (showAll || term
+        ? unlogged.map(({ ex }) => h('button', { class: 'ex-row dim', onclick: () => go(`#/exercise/${ex.id}`) }, h('span', { class: 'ex-row-name' }, ex.name), h('span', { class: 'muted tiny' }, 'not logged')))
+        : h('button', { class: 'btn small ghost', onclick: () => { showAll = true; draw(); } }, `Show ${unlogged.length} not logged yet`)) : null);
   };
   draw();
-  return h('div', { class: 'page stack' }, q, list,
-    h('button', { class: 'btn ghost block', onclick: () => exerciseForm({}, () => render()) }, '+ New exercise'));
+  return h('details', { class: 'card all-ex' }, h('summary', null, h('span', { class: 'h3' }, 'All exercises'), h('span', { class: 'muted small' }, `${rows.filter((r) => r.sr.points.length).length} logged`)),
+    h('div', { class: 'stack', style: { marginTop: '10px' } }, q, list, h('button', { class: 'btn small ghost', onclick: () => exerciseForm({}, () => render()) }, '+ New exercise')));
 }
 
 async function viewExercise(id) {
@@ -1592,25 +1806,36 @@ async function viewExercise(id) {
       h('div', null, h('h2', { class: 'big-title' }, ex.name), h('div', { class: 'muted small' }, [ex.muscle, calc.LOAD_TYPES[ex.loadType]?.label, ex.loadType === 'plates' ? `base ${calc.fmtNum(ex.baseWeight || 0)} lb` : null, ex.loadType === 'stack' && ex.lbsPerPlate ? `${ex.lbsPerPlate} lb/plate` : null].filter(Boolean).join(', '))),
       h('button', { class: 'btn small ghost', onclick: () => exerciseForm(structuredClone(ex), () => render()) }, 'Edit')),
     ex.notes ? h('p', { class: 'muted pre' }, ex.notes) : null,
-    strengthCard(ex),
+    liftGoalBlock(ex),
     h('div', { class: 'card' },
       h('div', { class: 'chart-title' }, sr.metric.key === 'e1rm' ? `Estimated 1-rep max (${sr.unit}) per session` : `${sr.metric.label} per session`),
       sr.metric.key === 'e1rm' ? h('div', { class: 'muted small' }, 'Best working set each session, Epley formula. Warm-ups and drops excluded.') : null,
-      lineChart({ series: [{ name: sr.metric.label, color: 'var(--series-1)', points: sr.points }], fmt, ariaLabel: `${ex.name} ${sr.metric.label}` })),
+      sr.points.length < 2 ? h('p', { class: 'muted small one-point' }, sr.points.length ? `One session so far: ${fmt(sr.points[0].y)}. Log it again to see your trend.` : 'Not logged yet.') : lineChart({ series: [{ name: sr.metric.label, color: 'var(--series-1)', points: sr.points }], fmt, ariaLabel: `${ex.name} ${sr.metric.label}`,
+        target: (() => { const g = goalsList().find((x) => x.type === 'lift' && x.exerciseId === ex.id && !x.doneAt && x.metric === sr.metric.key); return g ? { value: g.target, label: 'Goal' } : null; })() })),
     isCardio ? null : h('div', { class: 'records' },
       rec('Best est. 1RM', bestE, bestE ? fmt(bestE.v) : ''),
       rec('Heaviest set', heavy, heavy ? fmt(heavy.v) : ''),
       rec('Most reps', mostReps, mostReps ? `${mostReps.v} reps` : '')),
+    strengthCard(ex),
     h('h2', { class: 'month' }, 'Sessions'),
     hist.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'tbl' },
       h('thead', null, h('tr', null, h('th', null, 'Date'), h('th', null, 'Working sets'), h('th', { class: 'num-col' }, sr.metric.key === 'e1rm' ? 'e1RM' : 'Best'))),
-      h('tbody', null, hist.map((r) => {
+      h('tbody', null, hist.slice(0, 6).map((r) => {
         const b = calc.sessionBest(ex, r.entry);
         return h('tr', { onclick: () => go(`#/session/${r.workout.id}`) },
           h('td', null, fmtDate(r.at, { month: 'short', day: 'numeric' })),
           h('td', null, r.entry.sets.filter(calc.isCompletedWorkSet).map((s) => calc.formatSet(ex, s)).join(', ')),
           h('td', { class: 'num-col' }, b[sr.metric.key] !== null ? calc.fmtNum(b[sr.metric.key]) : '—'));
-      })))) : h('p', { class: 'muted' }, 'Not logged yet.'));
+      })))) : h('p', { class: 'muted' }, 'Not logged yet.'),
+    hist.length > 6 ? h('p', { class: 'muted small' }, `Showing your last 6 of ${hist.length} sessions. Every session is in History.`) : null);
+}
+
+function liftGoalBlock(ex) {
+  if (ex.loadType === 'cardio') return null;
+  const g = goalsList().find((x) => x.type === 'lift' && x.exerciseId === ex.id && !x.doneAt);
+  if (!g) return h('button', { class: 'btn ghost block', onclick: () => goalSheet({ type: 'lift', exerciseId: ex.id }) }, '🎯 Set a goal for this lift');
+  const st = G.goalStatus(g, goalCtx());
+  return st ? goalCard(g, st, { showName: false }) : null;
 }
 
 // ================================================================= PROFILE
